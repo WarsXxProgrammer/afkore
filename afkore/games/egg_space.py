@@ -1,0 +1,698 @@
+"""Tira un huevo al espacio (Roblox).
+
+Auto Huevo: THROW visible -> E -> clic en la cima de la barra -> clic en los
+"x2 LUCK" del vuelo -> saltar la animación de huevos -> repetir.
+Auto Entreno: clic en el círculo morado "x2" mientras entrenas.
+
+Medidas tomadas en 1920x1080 y escaladas a otras resoluciones.
+"""
+from __future__ import annotations
+
+import threading
+import time
+
+import numpy as np
+
+from .. import core
+
+REF_W, REF_H = 1920, 1080
+BAR_BOX = (1172, 288, 1286, 812)       # borde negro de la barra
+THROW_BOX = (852, 804, 1196, 920)      # texto "THROW!" + tecla E
+SC_E = 0x12
+
+
+# ================================================================ visión
+def hsv(bgr):
+    f = bgr[..., :3].astype(np.float32) * (1.0 / 255.0)
+    b, g, r = f[..., 0], f[..., 1], f[..., 2]
+    mx = np.maximum(np.maximum(r, g), b)
+    mn = np.minimum(np.minimum(r, g), b)
+    d = mx - mn
+    dz = np.where(d == 0, 1.0, d)
+    h = np.where(mx == r, ((g - b) / dz) % 6.0,
+                 np.where(mx == g, (b - r) / dz + 2.0, (r - g) / dz + 4.0)) * 60.0
+    h = np.where(d == 0, 0.0, h)
+    s = np.where(mx == 0, 0.0, d / np.where(mx == 0, 1.0, mx))
+    return h, s, mx
+
+
+def blobs(mask, cell=4, frac=0.3, reach=(2, 5)):
+    gh, gw = mask.shape[0] // cell, mask.shape[1] // cell
+    if not gh or not gw:
+        return []
+    grid = mask[:gh * cell, :gw * cell].reshape(gh, cell, gw, cell).mean(axis=(1, 3)) > frac
+    on = np.argwhere(grid)
+    if len(on) == 0 or len(on) > 4000:
+        return []
+    seen = np.zeros_like(grid)
+    out = []
+    ry, rx = reach
+    for cy, cx in on:
+        if seen[cy, cx]:
+            continue
+        stack, n = [(cy, cx)], 0
+        seen[cy, cx] = True
+        y0 = y1 = cy
+        x0 = x1 = cx
+        while stack:
+            y, x = stack.pop()
+            n += 1
+            y0, y1, x0, x1 = min(y0, y), max(y1, y), min(x0, x), max(x1, x)
+            for ny in range(max(0, y - ry), min(gh, y + ry + 1)):
+                for nx in range(max(0, x - rx), min(gw, x + rx + 1)):
+                    if grid[ny, nx] and not seen[ny, nx]:
+                        seen[ny, nx] = True
+                        stack.append((ny, nx))
+        out.append((y0 * cell, x0 * cell, (y1 + 1) * cell, (x1 + 1) * cell, n))
+    return out
+
+
+DS = 4
+
+
+def find_luck_popup(f, scale=None):
+    """Pop-up "x2 LUCK": píldora verde con aro rojo encima. -> (x, y) | None"""
+    H, W = f.shape[:2]
+    sx = sy = scale if scale else min(W / REF_W, H / REF_H)
+    DS = max(1, min(4, round(4 * sx)))  # en ventanas pequeñas se mira con más detalle
+    small = f[::DS, ::DS]
+    h, s, v = hsv(small)
+    green = (h > 110) & (h < 140) & (s > 0.45) & (s < 0.8) & (v > 0.6) & (v < 0.93)
+    red = ((h < 14) | (h > 348)) & (s > 0.6) & (v > 0.75)
+    best = None
+    for y0, x0, y1, x1, _ in blobs(green):
+        w, hh = (x1 - x0) * DS, (y1 - y0) * DS
+        if w < 90 * sx or w > 420 * sx or hh < 24 * sy or w / max(hh, 1) < 1.8:
+            continue
+        ry0 = max(0, y0 - int(300 * sy / DS))
+        rx0 = max(0, x0 - int(70 * sx / DS))
+        rx1 = min(red.shape[1], x1 + int(70 * sx / DS))
+        region = red[ry0:y0 + 2, rx0:rx1]
+        cnt = int(region.sum())
+        if cnt < 60 * sx * sy:
+            continue
+        ys, xs = np.nonzero(region)
+        pos = (int((xs.mean() + rx0) * DS), int((ys.mean() + ry0) * DS))
+        if best is None or cnt > best[2]:
+            best = (*pos, cnt)
+    return None if best is None else best[:2]
+
+
+def find_train_popup(f, scale=None):
+    """Círculo morado "x2" con aro dorado. Ignora Shop (izquierda) y el anuncio (derecha)."""
+    H, W = f.shape[:2]
+    sx = sy = scale if scale else min(W / REF_W, H / REF_H)
+    DS = max(1, min(4, round(4 * sx)))  # en ventanas pequeñas se mira con más detalle
+    small = f[::DS, ::DS]
+    h, s, v = hsv(small)
+    purple = (h > 272) & (h < 305) & (s > 0.55) & (v > 0.8)
+    best = None
+    for y0, x0, y1, x1, n in blobs(purple):
+        w, hh = (x1 - x0) * DS, (y1 - y0) * DS
+        if w < 90 * sx or hh < 90 * sy or not (0.7 < w / hh < 1.4):
+            continue
+        reg = purple[y0:y1, x0:x1]
+        if reg.mean() < 0.35:
+            continue
+        # Centro del recuadro (la mano blanca desplaza el centroide).
+        cx, cy = (x0 + x1) / 2 * DS, (y0 + y1) / 2 * DS
+        if cx < 0.22 * W or cx > 0.8 * W:
+            continue
+        # Tiene que ser redondo: esquinas del recuadro vacías (el botón Shop es cuadrado).
+        rh, rw = reg.shape
+        k = max(1, int(min(rh, rw) * 0.18))
+        corners = np.concatenate([reg[:k, :k].ravel(), reg[:k, -k:].ravel(), reg[-k:, :k].ravel(), reg[-k:, -k:].ravel()])
+        if corners.mean() > 0.2:
+            continue
+        if best is None or n > best[2]:
+            best = (int(cx), int(cy), n)
+    return None if best is None else best[:2]
+
+
+def flight_line(f):
+    """Línea blanca de distancia que cruza la pantalla durante el vuelo."""
+    H, W = f.shape[:2]
+    y0, y1 = int(H * 0.15), int(H * 0.74)
+    x0, x1 = int(W * 0.03), int(W * 0.97)
+    w = (f[y0:y1:4, x0:x1:4, :3].min(axis=2) > 225).mean(axis=1)
+    for r in np.nonzero(w > 0.8)[0]:
+        if 3 <= r < len(w) - 3 and w[r - 3] < 0.4 and w[r + 3] < 0.4:
+            return True
+    return False
+
+
+def refine_bar(img, box):
+    """Ajusta el recuadro dibujado a mano al contorno negro real de la barra."""
+    H, W = img.shape[:2]
+    x0, y0, x1, y1 = box
+    mx, my = int((x1 - x0) * 0.3) + 4, int((y1 - y0) * 0.08) + 4
+    X0, Y0, X1, Y1 = max(0, x0 - mx), max(0, y0 - my), min(W, x1 + mx), min(H, y1 + my)
+    dark = img[Y0:Y1, X0:X1, :3].max(axis=2) < 75
+    if dark.size == 0:
+        return None
+    cols = np.nonzero(dark.mean(axis=0) > 0.7)[0]
+    if len(cols) < 2 or cols[-1] - cols[0] < 10:
+        return None
+    L, R = cols[0], cols[-1]
+    inner = dark[:, L + (R - L) // 5:R - (R - L) // 5]
+    rows = np.nonzero(inner.mean(axis=1) > 0.85)[0]
+    if len(rows) < 2 or rows[-1] - rows[0] < (R - L) * 2:
+        return None
+    T, B = rows[0], rows[-1]
+    k = (B - T) / (815 - 286)  # medidas del contorno en la imagen de referencia
+    return (int(X0 + L + round(1 * k)), int(Y0 + T + round(2 * k)), int(X0 + R), int(Y0 + B - round(3 * k)))
+
+
+def find_bar(img):
+    """Busca la barra sin zonas: primero donde suele estar y, si no, recorre el ancho."""
+    H, W = img.shape[:2]
+    k = H / REF_H
+    bw, y0, y1 = (BAR_BOX[2] - BAR_BOX[0]) * k, BAR_BOX[1] * k, BAR_BOX[3] * k
+    for cx in [0.640 * W] + list(np.arange(bw, W - bw, bw * 0.6)):
+        r = refine_bar(img, (int(cx - bw / 2), int(y0), int(cx + bw / 2), int(y1)))
+        if r is None:
+            continue
+        w, h = r[2] - r[0], r[3] - r[1]
+        full_h = (BAR_BOX[3] - BAR_BOX[1]) * k
+        if abs(h - full_h) < full_h * 0.25 and abs(w - bw) < bw * 0.3 and Bar(W, H, r).present(img):
+            return r
+    return None
+
+
+def find_throw(img, tpl):
+    """Busca el botón THROW sin zonas. Escala con el alto, pero su posición varía.
+    Devuelve (similitud, recuadro) del mejor sitio en la mitad de abajo."""
+    from numpy.lib.stride_tricks import sliding_window_view as swv
+    from PIL import Image
+    H, W = img.shape[:2]
+    k = H / REF_H
+    y_from = int(H * 0.45)
+    best = (0.0, None)
+    for f in k * np.array([0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15]):
+        tw, th = int(tpl.shape[1] * f), int(tpl.shape[0] * f)
+        if tw < 20 or tw >= W or th >= H - y_from:
+            continue
+        d = max(1, round(tw / 48))
+        t = np.asarray(Image.fromarray(np.ascontiguousarray(tpl[..., 2::-1])).resize((tw // d, th // d)))[..., ::-1]
+        t = t.astype(np.int16)
+        reg = img[y_from::d, ::d, :3].astype(np.int16)
+        if reg.shape[0] < t.shape[0] or reg.shape[1] < t.shape[1]:
+            continue
+        win = swv(reg, t.shape, axis=(0, 1, 2))[:, :, 0]
+        sim = (np.abs(win - t).max(axis=-1) < 45).mean(axis=(-1, -2))
+        iy, ix = np.unravel_index(int(np.argmax(sim)), sim.shape)
+        if sim[iy, ix] > best[0]:
+            x, y = int(ix * d), int(y_from + iy * d)
+            best = (float(sim[iy, ix]), (x, y, x + tw, y + th))
+    return best
+
+
+class Bar:
+    def __init__(self, W, H, box=None):
+        if box:
+            x0, y0, x1, y1 = box
+        else:
+            # El juego coloca la barra a 0,64 del ancho y la escala con el alto de la ventana.
+            k = H / REF_H
+            cx = (BAR_BOX[0] + BAR_BOX[2]) / 2 / REF_W * W
+            hw = (BAR_BOX[2] - BAR_BOX[0]) / 2 * k
+            x0, y0, x1, y1 = cx - hw, BAR_BOX[1] * k, cx + hw, BAR_BOX[3] * k
+        sy = (y1 - y0) / (BAR_BOX[3] - BAR_BOX[1])
+        self.scale = sy
+        self.box = (x0, y0, x1, y1)
+        bw, bh = x1 - x0, y1 - y0
+        self.border_l, self.border_r = int(x0 + bw * 0.03), int(x1 - bw * 0.035)
+        self.bl_cols = np.arange(int(x0 - 1), int(x0 + max(3, bw * 0.08)))
+        self.br_cols = np.arange(int(x1 - max(3, bw * 0.08)), int(x1 + 2))
+        self.in_x0, self.in_x1 = int(x0 + bw * 0.12), int(x1 - bw * 0.10)
+        self.in_y0, self.in_y1 = int(y0 + bh * 0.017), int(y1 - bh * 0.013)
+        self.out_l, self.out_r = int(x0 - bw * 0.07), int(x1 + bw * 0.07)
+        self.top = y0 + 0.0057 * bh               # centro del marcador en la cima (y=291 en 1080p)
+        self.near_top = self.in_y0 + 0.25 * bh    # a partir de aquí se apunta
+        # Columnas justo por fuera de la barra: el marcador sobresale con contorno negro.
+        d = max(1, round(2 * sy))
+        self.ol_cols = np.array([self.out_l - d, self.out_l, self.out_l + d])
+        self.or_cols = np.array([self.out_r - d, self.out_r, self.out_r + d])
+        self.gap = (max(4, int(11 * sy)), int(36 * sy) + 2)  # alto del relleno del marcador
+        self.track_rows = np.arange(int(y0 - 0.06 * bh), int(y1))
+        self.center = (int((x0 + x1) / 2), int(y0 + bh * 0.55))
+        self.mid = int((x0 + x1) / 2)
+        self.border_rows = np.arange(self.in_y0, self.in_y1, 4)
+        self.scan_rows = np.arange(self.in_y0, self.in_y1)
+        self.scan_cols = np.linspace(self.in_x0 + 6, self.in_x1 - 6, 8).astype(int)
+        self.rb_rows = np.linspace(self.in_y0 + 0.2 * bh, self.in_y1 - 6, 8).astype(int)
+        self.rb_cols = np.linspace(self.in_x0, self.in_x1, 12).astype(int)
+        self.speed = 640 * sy  # px/s medidos
+
+    def present(self, f):
+        # Borde negro: el píxel más oscuro de unas pocas columnas junto a cada lado.
+        bl = f[np.ix_(self.border_rows, self.bl_cols)][..., :3].max(axis=2).min(axis=1) < 75
+        br = f[np.ix_(self.border_rows, self.br_cols)][..., :3].max(axis=2).min(axis=1) < 75
+        if bl.mean() < 0.7 or br.mean() < 0.7:
+            return False
+        _, s, v = hsv(f[self.border_rows, self.mid])
+        return ((s > 0.4) & (v > 0.45)).mean() > 0.6 or self.rainbow(f)
+
+    def marker(self, f):
+        inner = f[np.ix_(self.scan_rows, self.scan_cols)][..., :3].min(axis=2) > 225
+        side = (f[self.scan_rows, self.out_l, :3].min(axis=1) > 225) | \
+               (f[self.scan_rows, self.out_r, :3].min(axis=1) > 225)
+        rows = np.nonzero((inner.mean(axis=1) >= 0.8) & side)[0]
+        return float(self.scan_rows[rows].mean()) if len(rows) >= 3 else None
+
+    def track(self, f, prev=None):
+        """Centro del marcador por su contorno negro (sirve también en arcoíris).
+
+        Busca dos franjas oscuras (contorno de arriba y de abajo) con relleno
+        claro entre ellas, a ambos lados de la barra. Si hay una posición
+        previa, solo mira cerca de ella para no confundirse con el fondo.
+        """
+        rows = self.track_rows
+        if prev is not None:
+            win = 70 * self.scale
+            rows = rows[(rows > prev - win) & (rows < prev + win)]
+            if len(rows) < 6:
+                return None
+        L = f[np.ix_(rows, self.ol_cols)][..., :3].max(axis=2)
+        R = f[np.ix_(rows, self.or_cols)][..., :3].max(axis=2)
+        dark = ((L < 80).sum(axis=1) >= 2) & ((R < 80).sum(axis=1) >= 2)
+        lit = (L[:, 1] > 120) & (R[:, 1] > 120)
+        idx = np.nonzero(dark)[0]
+        if len(idx) < 2:
+            return None
+        groups = np.split(idx, np.nonzero(np.diff(idx) > 1)[0] + 1)
+        best = None
+        for a, b in zip(groups, groups[1:]):
+            gap = b[0] - a[-1] - 1
+            if self.gap[0] <= gap <= self.gap[1] and lit[a[-1] + 2:b[0] - 1].mean() > 0.7:
+                y = float(rows[a[-1]] + rows[b[0]]) / 2
+                if best is None or (prev is not None and abs(y - prev) < abs(best - prev)):
+                    best = y
+        return best
+
+    def frame_perfect(self, f):
+        """Texto "+20% HEIGHT" bajo la barra (solo sale con FRAME PERFECT)."""
+        x0, _, x1, y1 = self.box
+        k = self.scale
+        reg = f[max(0, int(y1 + 103 * k)):int(y1 + 136 * k), max(0, int(x0 - 62 * k)):int(x1 + 64 * k)]
+        if reg.size == 0:
+            return False
+        h, s, v = hsv(reg)
+        return int(((v > 0.82) & (((h > 38) & (h < 70) & (s > 0.25)) | (s < 0.15))).sum()) > 60 * k * k
+
+    def rainbow(self, f):
+        h, s, v = hsv(f[np.ix_(self.rb_rows, self.rb_cols)])
+        ok = (s > 0.35) & (v > 0.35)
+        n = 0
+        for i in range(len(self.rb_rows)):
+            hv = h[i][ok[i]]
+            n += len(hv) >= 6 and len(set((hv // 45).astype(int).tolist())) >= 4
+        return n >= len(self.rb_rows) * 0.6
+
+
+# ================================================================= juego
+class EggSpace:
+    id = "egg_space"
+    name = "Tira un huevo al espacio"
+    platform = "Roblox"
+    window_title = "Roblox"
+    logo = "egg_logo.png"
+    modes = [
+        ("egg", "Auto Huevo", "Tira, clava la barra en la cima y coge los x2 LUCK"),
+        ("train", "Auto Entreno", "Pulsa cada x2 mientras entrenas con las pesas"),
+    ]
+    defaults = {"mode": "egg", "bar_offset_ms": 0, "click_hold_ms": 10, "throw_threshold": 0.82, "lag_ms": 20.0,
+                "zones": None}
+
+    PHASES = {"button": "Buscando THROW", "wait_bar": "Esperando la barra", "bar": "Apuntando a la cima",
+              "flight": "En vuelo", "hatch": "Saltando animación", "train": "Entrenando"}
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.tpl = np.load(core.ASSETS / "egg_throw_tpl.npy")
+        self.stats = {"throws": 0, "perfect": 0, "frame": 0, "x2": 0}
+        self.react = []
+        self.events = []
+        self.lock = threading.Lock()
+        self.phase, self.hint, self.warn = "idle", "Pulsa Iniciar o F6", False
+        self.btn_sim = 0.0
+        self._geo = None
+
+    # ------------------------------------------------------------ util
+    def toast(self, text):
+        with self.lock:
+            self.events.append(("toast", text))
+
+    def emit(self, kind, data=None):
+        with self.lock:
+            self.events.append((kind, data))
+
+    def pop_events(self):
+        with self.lock:
+            ev, self.events = self.events, []
+        return ev
+
+    def reset_run(self):
+        mode = self.cfg["mode"]
+        self._set("button" if mode == "egg" else "train",
+                  "Buscando el botón THROW" if mode == "egg" else "Esperando los x2")
+        self._seen = 0
+
+    def on_stop(self):
+        self.phase, self.hint, self.warn = "idle", "En pausa · F6 para seguir", False
+
+    def _set(self, phase, hint, warn=False):
+        self.phase, self.hint, self.warn = phase, hint, warn
+        self._t = time.perf_counter()
+
+    ZONE_TPL = "zona_throw.npy"
+
+    def _zone(self, key, W, H):
+        """Recuadro guardado para esta zona, reescalado al tamaño actual de la ventana."""
+        z = (self.cfg.get("zones") or {}).get(key)
+        if not isinstance(z, dict):
+            return None
+        kx, ky = W / z["client"][0], H / z["client"][1]
+        r = z["rect"]
+        return int(r[0] * kx), int(r[1] * ky), int(r[2] * kx), int(r[3] * ky)
+
+    def _geom(self, f):
+        H, W = f.shape[:2]
+        if self._geo == (W, H):
+            return
+        self._geo = (W, H)
+        sx, sy = W / REF_W, H / REF_H
+        bar = self._zone("bar", W, H)
+        self.bar = Bar(W, H, bar) if bar else Bar(W, H)
+        tb = self._zone("throw", W, H)
+        tpl_file = core.DATA / self.ZONE_TPL
+        if tb and tpl_file.exists():
+            self.tb, tpl = tb, np.load(tpl_file)
+        else:
+            x0, y0, x1, y1 = THROW_BOX
+            self.tb, tpl = (int(x0 * sx), int(y0 * sy), int(x1 * sx), int(y1 * sy)), self.tpl
+        tw, th = self.tb[2] - self.tb[0], self.tb[3] - self.tb[1]
+        if tpl.shape[1] != tw or tpl.shape[0] != th:
+            from PIL import Image
+            tpl = np.asarray(Image.fromarray(np.ascontiguousarray(tpl[..., 2::-1])).resize((tw, th)))[..., ::-1]
+        self.tpl_s = tpl[::3, ::3, :3].astype(np.int16)
+        self.scale = self.bar.scale
+        self.skip_pt = (W // 2, int(H * 0.37))
+
+    # Botón THROW: % de píxeles que coinciden con la plantilla. Visible da 85-100 %
+    # (aunque un aviso tape un trozo); oculto o en vuelo, menos del 15 %.
+    thr = 0.5
+
+    # Zonas: cada una se configura por separado (botones "THROW" y "Barra").
+    zone_steps = {
+        "throw": ("Rodea el botón THROW", None),
+        "bar": ("Rodea la barra de fuerza", "key_e"),
+    }
+
+    def apply_zone(self, key, client, rect, shot):
+        """Guarda una zona dibujada (rect en la captura BGR shot). Devuelve un error o None."""
+        x0, y0, x1, y1 = rect
+        if key == "throw":
+            if x1 - x0 < 12 or y1 - y0 < 8:
+                return "El recuadro es demasiado pequeño: rodea todo el botón THROW"
+            np.save(core.DATA / self.ZONE_TPL, shot[y0:y1, x0:x1].copy())
+        else:
+            rect = refine_bar(shot, rect) or find_bar(shot)
+            if rect is None:
+                return "No encontré la barra en el recuadro. Pulsa Barra otra vez con la barra en pantalla"
+        zones = self.cfg.get("zones")
+        if not isinstance(zones, dict) or "client" in zones:  # formato antiguo
+            zones = {}
+        zones[key] = {"client": list(client), "rect": [int(v) for v in rect]}
+        self.cfg["zones"] = zones
+        self._geo = None
+        return None
+
+    def not_ready(self, size):
+        """Motivo para no empezar todavía, o None. En ventana hacen falta las dos zonas."""
+        if self.cfg["mode"] != "egg" or not size:
+            return None
+        if abs(size[0] - REF_W) <= 40 and abs(size[1] - REF_H) <= 40:
+            return None
+        return None  # sin zonas, el macro las busca solo
+
+    def throw_on_screen(self, bgr):
+        """¿Se ve el botón THROW en esta captura? (para el asistente de zonas)"""
+        self._geo = None
+        self._geom(bgr)
+        ok = self.throw_visible(bgr)
+        self._geo = None
+        return ok
+
+    def _auto_zone(self, key, f, rect, msg):
+        H, W = f.shape[:2]
+        if key == "throw":
+            x0, y0, x1, y1 = rect
+            np.save(core.DATA / self.ZONE_TPL, f[y0:y1, x0:x1, :3].copy())
+        zones = self.cfg.get("zones")
+        if not isinstance(zones, dict) or "client" in zones:
+            zones = {}
+        zones[key] = {"client": [W, H], "rect": [int(v) for v in rect], "auto": True}
+        self.cfg["zones"] = zones
+        self._geo = None
+        self._geom(f)
+        self.emit("toast", msg)
+
+    def clear_zone(self, key):
+        zones = self.cfg.get("zones") or {}
+        if isinstance(zones, dict):
+            zones.pop(key, None)
+        self.cfg["zones"] = zones or None
+        self._geo = None
+
+    def has_zone(self, key):
+        z = self.cfg.get("zones")
+        return isinstance(z, dict) and isinstance(z.get(key), dict)
+
+    def throw_visible(self, f):
+        x0, y0, x1, y1 = self.tb
+        cur = f[y0:y1:3, x0:x1:3, :3].astype(np.int16)
+        h = min(cur.shape[0], self.tpl_s.shape[0])
+        w = min(cur.shape[1], self.tpl_s.shape[1])
+        d = np.abs(cur[:h, :w] - self.tpl_s[:h, :w]).max(axis=2)
+        self.btn_sim = float((d < 45).mean())
+        return self.btn_sim >= self.thr
+
+    def _click_at(self, x, y, t_frame):
+        core.move_to(x, y)
+        core.click(self.cfg["click_hold_ms"])
+        self._react(t_frame)
+
+    def _react(self, t_frame):
+        self.react = (self.react + [(time.perf_counter() - t_frame) * 1000])[-50:]
+
+    def _popup(self, finder, f, now):
+        pos = finder(f, self.scale)
+        if pos is None:
+            return False
+        last = getattr(self, "_last_pop", None)
+        if last and now - last[2] < 0.45 and abs(pos[0] - last[0]) < 90 and abs(pos[1] - last[1]) < 90:
+            return False
+        self._click_at(pos[0], pos[1], now)
+        self._last_pop = (pos[0], pos[1], time.perf_counter())
+        self.stats["x2"] += 1
+        self.emit("pulse", "x2")
+        return True
+
+    # ------------------------------------------------------------ paso
+    def step(self, f, now):
+        self._geom(f)
+        if self.cfg["mode"] == "train":
+            self._popup(find_train_popup, f, now)
+            return
+        getattr(self, "_s_" + self.phase)(f, now)
+
+    def _s_button(self, f, now):
+        if self.throw_visible(f):
+            self._seen += 1
+            if self._seen >= 3:
+                self._seen = 0
+                core.move_to(*self.bar.center)  # cursor sobre la barra, lejos de CANCEL
+                core.tap_key(SC_E)
+                self._set("wait_bar", "E pulsada, esperando la barra")
+            return
+        self._seen = 0
+        if self.bar.present(f):  # la barra ya está fuera (p. ej. tras configurar zonas)
+            self._set("wait_bar", "Barra en pantalla")
+            self._t = now
+        elif flight_line(f):  # empezamos en mitad de un vuelo
+            self._set("flight", "En vuelo · cazando x2 LUCK")
+            self._flying, self._line_t = True, now
+        elif now - self._t > 0.5 and self._find_throw(f):
+            self._t = time.perf_counter()
+            return
+        wait = 6 if self.has_zone("throw") or abs(f.shape[1] - REF_W) <= 40 else 12
+        if self.phase == "button" and now - self._t > wait and not self.warn:
+            self.hint = "No veo el botón THROW: ve a la zona de tirar"
+            self.warn = True
+            self.emit("alert")
+
+    def _find_throw(self, f):
+        """Sin zona THROW y fuera de 1920×1080: buscar el botón (como mucho cada 3 s)."""
+        if self.has_zone("throw") or time.perf_counter() - getattr(self, "_find_t", 0) < 3:
+            return False
+        H, W = f.shape[:2]
+        if abs(W - REF_W) <= 40 and abs(H - REF_H) <= 40:  # a 1920×1080 ya sabe dónde está
+            return False
+        self._find_t = time.perf_counter()
+        sim, box = find_throw(f, self.tpl)
+        if sim > 0.48:
+            self._auto_zone("throw", f, box, "Botón THROW encontrado")
+            return True
+        return False
+
+    def _s_wait_bar(self, f, now):
+        if self.bar.present(f):
+            self._seen += 1
+            if self._seen >= 2:
+                self._seen = 0
+                self._hist, self._fire = [], None
+                self._set("bar", "Apuntando a la cima")
+        elif now - self._t > 0.35 and not self.has_zone("bar") and now - getattr(self, "_findb_t", 0) > 0.3:
+            self._findb_t = time.perf_counter()
+            r = find_bar(f)
+            if r:
+                self._auto_zone("bar", f, r, "Barra encontrada")
+                return
+        if self.phase == "wait_bar" and now - self._t > 3:
+            self._set("button", "La barra no salió, reintentando", warn=True)
+
+    def _s_bar(self, f, now):
+        b = self.bar
+        last = getattr(self, "_last_now", None)
+        if last is not None and 0 < now - last < 0.1:
+            self._dt = getattr(self, "_dt", 0.008) * 0.8 + (now - last) * 0.2
+        self._last_now = now
+        if not b.present(f):
+            if now - self._t > 0.4:
+                self._set("flight", "Lanzado")
+                self._flying, self._line_t = False, now
+            return
+        prev = self._hist[-1][1] if self._hist and now - self._hist[-1][0] < 0.08 else None
+        y = b.track(f, prev)
+        if y is None:
+            y = b.marker(f)
+        if y is not None:
+            if prev is not None and abs(y - prev) > 60 * b.scale:
+                y = None  # salto imposible: lectura falsa
+            else:
+                self._hist = (self._hist + [(now, y)])[-16:]
+        # Solo muestras en las que el marcador se movió (Roblox no repinta en cada captura).
+        h = []
+        for p in self._hist:
+            if now - p[0] < max(0.06, 5 * getattr(self, "_dt", 0.008)) and (not h or abs(p[1] - h[-1][1]) > 0.6):
+                h.append(p)
+        if y is not None and len(h) >= 3 and y < b.near_top:
+            ts = np.array([p[0] for p in h])
+            ys = np.array([p[1] for p in h])
+            if ts[-1] - ts[0] >= 0.012:
+                v = float(np.polyfit(ts - ts[-1], ys, 1)[0])
+                if v < -250 * b.scale:  # subiendo: hora exacta de la cima
+                    t_top = ts[-1] + (ys[-1] - b.top) / -v
+                    self._fire = t_top - (self.cfg["lag_ms"] - self.cfg["bar_offset_ms"]) / 1000
+                elif v > 250 * b.scale:
+                    self._fire = None  # ya bajando: se espera a la siguiente subida
+        fire = getattr(self, "_fire", None)
+        # Si la cima llega antes de la próxima captura, se espera aquí mismo y se hace clic a su hora
+        # (en pantallas de 60 Hz la siguiente imagen tarda 16,7 ms: esperarla haría llegar tarde).
+        ahead = max(0.007, 1.3 * getattr(self, "_dt", 0.008))
+        if fire is not None and fire <= now + ahead:
+            if now - fire > 0.03:  # predicción caducada
+                self._fire = None
+                return
+            core.wait_until(fire)
+            core.click(self.cfg["click_hold_ms"])
+            self._click_t = fire
+            self._post = []
+            self._react(now)
+            self._fire = None
+            self._set("flight", "Comprobando…")
+            self._flying, self._line_t, self._check = False, now, now
+            return
+        if now - self._t > 15:  # red de seguridad
+            core.click(self.cfg["click_hold_ms"])
+            self._set("flight", "No encontré la cima, lanzado igualmente", warn=True)
+            self._flying, self._line_t, self._check = False, now, None
+
+    def _learn_lag(self):
+        """Retraso real clic -> Roblox: cuando el marcador se queda quieto tras el clic."""
+        post, tc = getattr(self, "_post", []), getattr(self, "_click_t", None)
+        self._post = []
+        if tc is None or len(post) < 4:
+            return
+        for i, (t, y) in enumerate(post):
+            nxt = [(tt, yy) for tt, yy in post[i + 1:] if tt - t < 0.08]
+            # quieto durante al menos 45 ms (sirve también con pantallas de 60 Hz)
+            if len(nxt) >= 2 and nxt[-1][0] - t >= 0.045 and max(abs(yy - y) for _, yy in nxt) <= 1.0:
+                lat = (t - tc) * 1000
+                if 6 <= lat <= 150:
+                    n = self.cfg.get("lag_n", 0)
+                    w = 0.5 if n < 3 else 0.3  # los primeros lanzamientos aprenden más rápido
+                    lag = self.cfg["lag_ms"] * (1 - w) + lat * w
+                    self.cfg["lag_ms"] = round(max(10.0, min(120.0, lag)), 1)
+                    self.cfg["lag_n"] = n + 1
+                return
+
+    def _s_flight(self, f, now):
+        if getattr(self, "_post", None) is not None and getattr(self, "_click_t", None) is not None:
+            if now - self._click_t < 0.25:
+                prev = self._post[-1][1] if self._post else None
+                y = self.bar.track(f, prev)
+                if y is not None:
+                    self._post.append((now, y))
+            elif self._post:
+                self._learn_lag()
+        chk = getattr(self, "_check", None)
+        if chk is not None:
+            if now - chk > 0.15 and self.bar.rainbow(f):
+                fp = self.bar.frame_perfect(f)
+                self.stats["perfect"] += 1
+                self.emit("pulse", "perfect")
+                if fp:
+                    self.stats["frame"] += 1
+                    self.emit("pulse", "frame")
+                self._check = None
+                self.hint = ("¡FRAME PERFECT!" if fp else "¡PERFECT!") + " En vuelo · cazando x2 LUCK"
+            elif now - chk > 0.7:
+                self._check = None
+                self.hint = "En vuelo · cazando x2 LUCK"
+        if flight_line(f):
+            self._flying, self._line_t = True, now
+            self._popup(find_luck_popup, f, now)
+        elif (self._flying and now - self._line_t > 0.6) or (not self._flying and now - self._line_t > 10):
+            self._set("hatch", "Saltando la animación de huevos")
+            self._skip_t = 0.0
+            return
+        if now - self._t > 1.5 and self.throw_visible(f):
+            self._done_throw()
+
+    def _s_hatch(self, f, now):
+        if self.throw_visible(f):
+            self._seen += 1
+            if self._seen >= 2:
+                self._done_throw()
+            return
+        self._seen = 0
+        if flight_line(f):  # otro tramo de vuelo
+            self._set("flight", "En vuelo · cazando x2 LUCK")
+            self._flying, self._line_t = True, now
+            return
+        if now - self._t > 2 and self._find_throw(f):
+            return
+        if now - self._skip_t > 0.3:
+            core.move_to(*self.skip_pt)
+            core.click(self.cfg["click_hold_ms"])
+            self._skip_t = time.perf_counter()
+        if now - self._t > 45:
+            self.hint, self.warn = "La animación no termina: ¿hay algún menú abierto?", True
+
+    def _done_throw(self):
+        self._seen = 0
+        self.stats["throws"] += 1
+        self.emit("pulse", "throws")
+        self._set("button", "Siguiente lanzamiento")

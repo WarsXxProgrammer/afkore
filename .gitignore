@@ -1,0 +1,8 @@
+# Solo se sube la app. Fuera: el Python portable, la config y zonas de cada uno, accesos directos.
+portable/
+config.json
+zona_throw.npy
+selftest.txt
+*.lnk
+__pycache__/
+*.pyc
