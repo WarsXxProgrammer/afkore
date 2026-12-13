@@ -76,9 +76,13 @@ class INPUT(ctypes.Structure):
     _fields_ = [("type", wintypes.DWORD), ("u", _U)]
 
 
+_LAST_SEND = [0]
+
+
 def _send(*inputs):
     arr = (INPUT * len(inputs))(*inputs)
     user32.SendInput(len(inputs), arr, ctypes.sizeof(INPUT))
+    _LAST_SEND[0] = ctypes.windll.kernel32.GetTickCount()
 
 
 def _mouse(flags, dx=0, dy=0):
@@ -99,17 +103,23 @@ ORIGIN = [0, 0]
 
 
 def move_to(x, y):
+    if not acquire():
+        return
     user32.SetCursorPos(int(x) + ORIGIN[0], int(y) + ORIGIN[1])
     _send(_mouse(0x1, 1, 0), _mouse(0x1, -1, 0))  # para que Roblox registre el "hover"
 
 
 def click(hold_ms=10):
+    if not acquire():
+        return
     _send(_mouse(0x2))
     time.sleep(hold_ms / 1000)
     _send(_mouse(0x4))
 
 
 def tap_key(scan, hold=0.03):
+    if not acquire():
+        return
     _send(_key(scan))
     time.sleep(hold)
     _send(_key(scan, up=True))
@@ -117,6 +127,111 @@ def tap_key(scan, hold=0.03):
 
 def key_down(vk):
     return bool(user32.GetAsyncKeyState(vk) & 0x8000)
+
+
+# ====================================================== Roblox delante
+# afkore puede jugar con Roblox en otra pantalla mientras ves vídeos: antes de pulsar
+# algo pone Roblox delante y, cuando deja de necesitarlo, te devuelve tu ventana y el
+# ratón a donde estaban. Si estás moviendo el ratón o escribiendo, espera a que pares.
+class _LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.FindWindowW.restype = wintypes.HWND
+
+
+class _Target:
+    hwnd = None       # ventana de Roblox a la que va la entrada
+    lease = 0.0       # hasta cuándo seguimos necesitando Roblox delante
+    prev = None       # ventana que tenías delante antes de que afkore la cambiara
+    cursor = None     # dónde tenías el ratón
+    stolen_at = 0     # GetTickCount de cuando la cambiamos
+
+
+TARGET = _Target()
+
+
+def _tick():
+    return ctypes.windll.kernel32.GetTickCount()
+
+
+def user_busy(ms=1500):
+    """True si has tocado el ratón o el teclado (no afkore) hace menos de `ms`."""
+    lii = _LASTINPUTINFO(ctypes.sizeof(_LASTINPUTINFO), 0)
+    if not user32.GetLastInputInfo(ctypes.byref(lii)):
+        return False
+    last = lii.dwTime
+    mine = (last - _LAST_SEND[0]) & 0xFFFFFFFF < 60  # fue una pulsación de afkore
+    return not mine and (_tick() - last) & 0xFFFFFFFF < ms
+
+
+def force_foreground(hwnd):
+    """Pone una ventana delante aunque afkore no sea la ventana activa."""
+    if not hwnd:
+        return False
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)
+    fg = user32.GetForegroundWindow()
+    if fg == hwnd:
+        return True
+    k32 = ctypes.windll.kernel32
+    me = k32.GetCurrentThreadId()
+    other = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+    attached = bool(other) and other != me and user32.AttachThreadInput(me, other, True)
+    _send(_mouse(0x1, 0, 0))  # entrada propia: Windows deja cambiar la ventana activa
+    user32.BringWindowToTop(hwnd)
+    user32.SetForegroundWindow(hwnd)
+    if attached:
+        user32.AttachThreadInput(me, other, False)
+    return user32.GetForegroundWindow() == hwnd
+
+
+def acquire(force=False, hold=1.2):
+    """Roblox delante antes de pulsar. False si no se puede (por ejemplo, estás usando el ratón)."""
+    h = TARGET.hwnd
+    if not h:
+        return True
+    if user32.GetForegroundWindow() != h:
+        if not force and user_busy():
+            return False
+        if TARGET.prev is None:
+            pt = wintypes.POINT()
+            user32.GetCursorPos(ctypes.byref(pt))
+            TARGET.prev, TARGET.cursor = user32.GetForegroundWindow(), (pt.x, pt.y)
+        force_foreground(h)
+        time.sleep(0.03)
+        if user32.GetForegroundWindow() != h:
+            return False
+        TARGET.stolen_at = _tick()
+    TARGET.lease = max(TARGET.lease, time.perf_counter() + hold)
+    return True
+
+
+def hold(secs):
+    """Seguir con Roblox delante un rato más (por ejemplo, mientras sube la barra)."""
+    TARGET.lease = max(TARGET.lease, time.perf_counter() + secs)
+
+
+def give_back(now=None, force=False):
+    """Devuelve tu ventana y el ratón cuando afkore ya no necesita Roblox delante."""
+    if TARGET.prev is None:
+        return
+    if not force and (now or time.perf_counter()) < TARGET.lease:
+        return
+    prev, cur = TARGET.prev, TARGET.cursor
+    TARGET.prev = TARGET.cursor = None
+    if user32.GetForegroundWindow() != TARGET.hwnd:
+        return  # ya cambiaste tú de ventana
+    lii = _LASTINPUTINFO(ctypes.sizeof(_LASTINPUTINFO), 0)
+    user32.GetLastInputInfo(ctypes.byref(lii))
+    if (lii.dwTime - _LAST_SEND[0]) & 0xFFFFFFFF >= 60 and \
+            (lii.dwTime - TARGET.stolen_at) & 0xFFFFFFFF < 0x80000000:
+        return  # has tocado Roblox tú: te lo quedas
+    if cur:
+        user32.SetCursorPos(*cur)
+    if prev and user32.IsWindow(prev):
+        force_foreground(prev)
 
 
 def foreground_title():
@@ -130,8 +245,9 @@ class _RECT(ctypes.Structure):
 
 
 def client_rect(title):
-    """Zona de juego de la ventana (sin bordes ni título) en pantalla, o None."""
-    hwnd = user32.FindWindowW(None, title)
+    """Zona de juego de la ventana (sin bordes ni título) en pantalla, o None.
+    Si Roblox está pegado a afkore se usa esa ventana (puede haber más de un Roblox abierto)."""
+    hwnd = TARGET.hwnd if TARGET.hwnd and user32.IsWindow(TARGET.hwnd) else user32.FindWindowW(None, title)
     if not hwnd or user32.IsIconic(hwnd):
         return None
     rc = _RECT()
@@ -161,6 +277,44 @@ def wait_until(t):
             time.sleep(left - 0.0015)
 
 
+# ============================================================ captura
+class Capture:
+    """Captura solo la zona de Roblox, en la pantalla en la que esté."""
+
+    def __init__(self):
+        self.cams = {}
+        self.outs = None
+
+    def _outputs(self):
+        if self.outs is None:
+            import dxcam
+            fac = getattr(dxcam, "__factory")
+            self.outs = []
+            for d, outs in enumerate(fac.outputs):
+                for i, o in enumerate(outs):
+                    c = o.desc.DesktopCoordinates
+                    self.outs.append(((d, i), (c.left, c.top, c.right, c.bottom)))
+        return self.outs
+
+    def grab(self, rect):
+        """Fotograma BGRA de `rect` (coordenadas de pantalla), None si no hay uno nuevo.
+        Lanza ValueError si Roblox no cabe entero en una pantalla."""
+        import dxcam
+        x0, y0, x1, y1 = rect
+        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+        for key, (l, t, r, b) in self._outputs():
+            if l <= cx < r and t <= cy < b:
+                break
+        else:
+            raise ValueError("Roblox no está en ninguna pantalla")
+        if x0 < l or y0 < t or x1 > r or y1 > b:
+            raise ValueError("Roblox se sale de la pantalla")
+        cam = self.cams.get(key)
+        if cam is None:
+            cam = self.cams[key] = dxcam.create(device_idx=key[0], output_idx=key[1], output_color="BGRA")
+        return cam.grab(region=(x0 - l, y0 - t, x1 - l, y1 - t))
+
+
 # =============================================================== runner
 class Runner:
     """Hilo que captura la pantalla y pasa cada fotograma nuevo al juego activo."""
@@ -180,58 +334,60 @@ class Runner:
         self.game = game
         game.reset_run()
         self.running = True
-        focus_window(game.window_title)
+        acquire(force=True)
 
     def stop(self):
         self.running = False
         if self.game:
             self.game.on_stop()
+        TARGET.lease = 0.0
+        give_back(force=True)
 
     def _loop(self):
-        import dxcam  # import diferido: la ventana abre al instante
         # Hilo del macro con prioridad alta: los clics salen a su hora aunque Roblox use CPU.
         k32 = ctypes.windll.kernel32
         k32.SetThreadPriority(k32.GetCurrentThread(), 2)  # THREAD_PRIORITY_HIGHEST
         ctypes.windll.winmm.timeBeginPeriod(1)
-        cam = None
-        frames, t_fps = 0, time.perf_counter()
-        fg_t, fg_ok = 0.0, False
+        cap = Capture()
+        frames, t_fps, t_rect = 0, time.perf_counter(), 0.0
         while not self.quit:
             if not self.running:
                 time.sleep(0.03)
                 continue
-            if cam is None:
-                try:
-                    cam = dxcam.create(output_color="BGRA")
-                except Exception as e:  # noqa: BLE001
-                    self.game.toast(f"No se pudo capturar la pantalla: {e}")
-                    self.running = False
-                    continue
-            f = cam.grab()
+            now = time.perf_counter()
+            if now - t_rect > 0.15:
+                t_rect = now
+                self.rect = client_rect(self.game.window_title)
+                give_back(now)
+            if not self.rect:
+                self.paused, self.why = True, "Roblox está cerrado o minimizado"
+                time.sleep(0.05)
+                continue
+            if TARGET.hwnd and user32.GetForegroundWindow() != TARGET.hwnd and user_busy():
+                self.paused, self.why = True, "Esperando a que sueltes el ratón"
+                time.sleep(0.02)
+                continue
+            try:
+                f = cap.grab(self.rect)
+            except ValueError as e:
+                self.paused, self.why = True, str(e)
+                time.sleep(0.05)
+                continue
+            except Exception as e:  # noqa: BLE001
+                self.game.toast(f"No se pudo capturar la pantalla: {e}")
+                self.running = False
+                continue
             now = time.perf_counter()
             if f is None:
                 time.sleep(0.0004)
                 continue
+            self.paused = False
             frames += 1
             if now - t_fps >= 0.5:
                 self.fps, frames, t_fps = frames / (now - t_fps), 0, now
-            if now - fg_t > 0.15:
-                fg_ok, fg_t = foreground_title() == self.game.window_title, now
-                self.rect = client_rect(self.game.window_title)
-            self.paused = not fg_ok or not self.rect
-            if self.paused:
-                self.why = "Roblox no está delante" if self.rect else "Roblox está cerrado o minimizado"
-                continue
-            # Solo la ventana de Roblox, esté donde esté (pantalla completa o ventana).
-            H, W = f.shape[:2]
-            x0, y0, x1, y1 = self.rect
-            x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
-            if x1 - x0 < 50 or y1 - y0 < 50:
-                self.paused, self.why = True, "Pon Roblox en la pantalla principal"
-                continue
-            ORIGIN[0], ORIGIN[1] = x0, y0
+            ORIGIN[0], ORIGIN[1] = self.rect[0], self.rect[1]
             try:
-                self.game.step(f[y0:y1, x0:x1], now)
+                self.game.step(f, now)
             except Exception as e:  # noqa: BLE001
                 self.game.toast(f"Error: {e}")
                 self.running = False

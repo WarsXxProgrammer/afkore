@@ -1,6 +1,7 @@
-"""afkore: lanzador de macros AFK por detección de pantalla.
+"""afkore: macros AFK para Roblox por detección de pantalla.
 
-F6 iniciar/parar · F8 cerrar
+Al elegir un juego, Roblox se pega dentro de la ventana de afkore.
+F6 iniciar o parar · F8 cerrar
 """
 from __future__ import annotations
 
@@ -12,6 +13,8 @@ import threading
 import time
 import tkinter as tk
 import tkinter.font as tkfont
+import webbrowser
+from collections import deque
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -20,32 +23,60 @@ except Exception:  # noqa: BLE001
     pass
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageGrab, ImageTk
+from PIL import Image, ImageDraw, ImageEnhance, ImageGrab, ImageTk
 
-from afkore import core, update
+from afkore import core, dock, update
 from afkore.games import GAMES
 
 APP = "afkore"
 VERSION = update.local_version()
 CREATOR = "cyniclar_"
-
-W, H = 800, 520
-SIDE = 244
+DISCORD = "https://discord.gg/qpDH8WKeN"
 SS = 3
 
-FD, FT, FI = "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe Fluent Icons"
-BG_SIDE, BG_MAIN, BG_DEEP = "#16171b", "#1e1f24", "#111215"
-CARD, CARD_HI, LINE = "#26272d", "#2d2e35", "#34353d"
-TXT, TXT2, TXT3 = "#f2f3f5", "#b4b8c2", "#7d818c"
-ACC, ACC_HI, ACC_DIM = "#ff7a3d", "#ff9461", "#4a2c1f"
+FD, FT, FI, FM = "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe Fluent Icons", "Consolas"
+BG, PANEL, CARD, CARD_HI, LINE = "#121317", "#18191e", "#202127", "#292a31", "#2a2b32"
+HOLE = "#0c0d10"
+TXT, TXT2, TXT3 = "#f2f3f5", "#aeb2bc", "#6f737d"
+ACC, ACC_HI = "#ff7a3d", "#ff9461"
 OK, WARN, BAD = "#3ecf8e", "#f5b544", "#f0545e"
 
-G_SEARCH, G_MIN, G_CLOSE, G_INFO = "", "", "", ""
-G_VOL, G_MUTE, G_MINUS, G_PLUS, G_CHECK = "", "", "", "", ""
-G_EGG, G_TRAIN, G_ZONE = "\ue709", "\ue945", "\ue7a8"
+G_MIN, G_CLOSE, G_MINUS, G_PLUS, G_CHECK = "", "", "", "", ""
+G_EGG, G_TRAIN, G_NEXT, G_CHAT = "", "", "", ""
 user32 = ctypes.windll.user32
 
-DEFAULTS = {"window": None, "sound": True, "selected": GAMES[0].id, "games": {}}
+# Medidas (píxeles reales). Roblox siempre con la misma zona de juego: así la detección
+# no cambia nunca, y cabe también en una pantalla vertical.
+M, HDR = 10, 44
+RW, RH = 720, 540
+SIDE_W, BOTTOM_H, TALL_PANEL_H = 300, 150, 200
+PW = 420
+
+DEFAULTS = {"window": None, "sound": True, "games": {}}
+
+
+def layout(kind):
+    """Dónde va cada cosa. "wide": panel a la derecha. "tall": panel debajo (pantallas verticales)."""
+    hole = (M, HDR, M + RW, HDR + RH)
+    if kind == "wide":
+        W = M + RW + M + SIDE_W + M
+        panel = (M + RW + M, HDR, W - M, HDR + RH)
+        bottom = (M, HDR + RH + M, W - M, HDR + RH + M + BOTTOM_H)
+    else:
+        W = M + RW + M
+        panel = (M, HDR + RH + M, W - M, HDR + RH + M + TALL_PANEL_H)
+        bottom = (M, panel[3] + M, W - M, panel[3] + M + BOTTOM_H)
+    return {"kind": kind, "W": W, "H": bottom[3] + M, "hole": hole, "panel": panel, "bottom": bottom}
+
+
+def pick_layout(work):
+    ww, wh = work[2] - work[0], work[3] - work[1]
+    wide, tall = layout("wide"), layout("tall")
+    if ww >= wide["W"] and wh >= wide["H"]:
+        return "wide"
+    if ww >= tall["W"] and wh >= tall["H"]:
+        return "tall"
+    return "wide"
 
 
 # ============================================================ imágenes
@@ -90,113 +121,29 @@ def rounded_photo(path, size, r):
     return ImageTk.PhotoImage(im.resize((size, size), Image.LANCZOS))
 
 
-def avatar_photo(size, ring, dot=OK, ring_w=4):
-    """Avatar redondo con anillo del color del fondo y punto de estado."""
-    T = (size + ring_w * 2) * SS
-    out = Image.new("RGBA", (T, T), (0, 0, 0, 0))
-    d = ImageDraw.Draw(out)
-    d.ellipse((0, 0, T - 1, T - 1), fill=hexrgb(ring))
-    av = Image.open(core.ASSETS / "avatar.png").convert("RGBA").resize((size * SS, size * SS), Image.LANCZOS)
-    m = Image.new("L", av.size, 0)
-    ImageDraw.Draw(m).ellipse((0, 0, av.width - 1, av.height - 1), fill=255)
-    out.paste(av, (ring_w * SS, ring_w * SS), m)
-    ds = int(size * 0.32) * SS
-    x = y = T - ds - ring_w * SS // 2
-    d.ellipse((x - ring_w * SS, y - ring_w * SS, x + ds + ring_w * SS, y + ds + ring_w * SS), fill=hexrgb(ring))
-    d.ellipse((x, y, x + ds, y + ds), fill=hexrgb(dot))
-    return ImageTk.PhotoImage(out.resize((size + ring_w * 2,) * 2, Image.LANCZOS))
-
-
-def banner_photo(w, h, r):
-    """Banner del perfil a partir de los colores del avatar."""
-    av = Image.open(core.ASSETS / "avatar.png").convert("RGB")
-    b = av.resize((w, int(w * av.height / av.width)), Image.LANCZOS)
-    b = b.crop((0, int(b.height * 0.25), w, int(b.height * 0.25) + h)).filter(ImageFilter.GaussianBlur(14))
-    arr = np.asarray(b, np.float32) * 0.75
-    im = Image.fromarray(arr.astype(np.uint8)).convert("RGBA").resize((w * SS, h * SS))
-    m = Image.new("L", im.size, 0)
-    ImageDraw.Draw(m).rounded_rectangle((0, 0, im.width - 1, im.height + r * SS * 2), r * SS, fill=255)
-    im.putalpha(m)
-    return ImageTk.PhotoImage(im.resize((w, h), Image.LANCZOS))
-
-
-# ============================================================ overlay
-class Overlay:
-    """Pastilla pequeña, transparente a los clics, mientras el macro trabaja."""
-
-    def __init__(self, root):
-        self.w, self.h = 300, 34
-        t = self.top = tk.Toplevel(root)
-        t.title(APP + " estado")
-        t.overrideredirect(True)
-        t.attributes("-topmost", True)
-        key = "#010203"
-        t.configure(bg=key)
-        t.attributes("-transparentcolor", key)
-        t.geometry(f"{self.w}x{self.h}+232+12")
-        c = self.c = tk.Canvas(t, width=self.w, height=self.h, bg=key, highlightthickness=0)
-        c.pack()
-        self.bg = c.create_image(0, 0, image=rr(self.w, self.h, 17, BG_DEEP, outline="#2b2c33"), anchor="nw")
-        self.dot = c.create_oval(14, 13, 22, 21, fill=OK, outline="")
-        self.txt = c.create_text(32, 17, text="", fill=TXT, font=(FT, 9), anchor="w")
-        self.key = c.create_text(self.w - 14, 17, text="", fill=TXT3, font=(FT, 8), anchor="e")
-        self.f_txt, self.f_key = tkfont.Font(family=FT, size=9), tkfont.Font(family=FT, size=8)
-        self.visible = False
-        t.withdraw()
-        t.update_idletasks()
-        hwnd = ctypes.windll.user32.GetParent(t.winfo_id())
-        ex = ctypes.windll.user32.GetWindowLongW(hwnd, -20)
-        # capas + transparente a clics + sin foco + sin barra de tareas
-        ctypes.windll.user32.SetWindowLongW(hwnd, -20, ex | 0x80000 | 0x20 | 0x8000000 | 0x80)
-
-    def show(self):
-        if not self.visible:
-            self.visible = True
-            self.top.deiconify()
-            self.top.attributes("-topmost", True)
-
-    def hide(self):
-        if self.visible:
-            self.visible = False
-            self.top.withdraw()
-
-    def update(self, text, color, pulse, key="F6 parar", txt_col=TXT):
-        w = min(640, max(240, self.f_txt.measure(text) + self.f_key.measure(key) + 64))
-        if w != self.w:
-            self.w = w
-            self.top.geometry(f"{w}x{self.h}")
-            self.c.configure(width=w)
-            self.c.itemconfigure(self.bg, image=rr(w, self.h, 17, BG_DEEP, outline="#2b2c33"))
-            self.c.coords(self.key, w - 14, 17)
-        self.c.itemconfigure(self.txt, text=text, fill=txt_col)
-        self.c.itemconfigure(self.key, text=key)
-        self.c.itemconfigure(self.dot, fill=mix(color, BG_DEEP, pulse * 0.6))
+def round_photo(path, size):
+    return rounded_photo(path, size, size // 2)
 
 
 # ============================================================ zonas
 class ZoneWizard:
-    """Captura la ventana de Roblox y pide arrastrar un recuadro en cada paso."""
+    """Captura Roblox y pide rodear el botón THROW o la barra (plan B si no los encuentra solo)."""
 
     def __init__(self, app, key):
         self.app, self.g, self.key = app, app.sel, key
         self.text, self.action = self.g.zone_steps[key]
         self.top = None
         self.rect = core.client_rect(self.g.window_title)
-        if not self.rect:
-            app._toast("Abre Roblox primero y ponte en la zona de tirar", warn=True, secs=5)
+        if not self.rect or not app.docked:
+            app.log("Pega Roblox primero y ponte en la zona de tirar", WARN)
             return
         app.wizard_on = True
-        app._minimize(7)
-        core.focus_window(self.g.window_title)
-        app.root.after(450, self._before_capture)
+        core.force_foreground(app.dock.hwnd)
+        app.root.after(300, self._maybe_key)
 
     def _grab(self):
         self.rect = core.client_rect(self.g.window_title) or self.rect
         return ImageGrab.grab(bbox=self.rect, all_screens=True).convert("RGB")
-
-    def _before_capture(self):
-        core.focus_window(self.g.window_title)
-        self.app.root.after(250, self._maybe_key)
 
     def _maybe_key(self):
         if self.action == "key_e":
@@ -221,7 +168,6 @@ class ZoneWizard:
             return self._end(f"No pude capturar la pantalla: {e}")
         self.img = shot
         self.shot = np.asarray(shot)[..., ::-1].copy()  # BGR, como la captura del macro
-        text = self.text
         w, h = x1 - x0, y1 - y0
         t = self.top = tk.Toplevel(self.app.root)
         t.overrideredirect(True)
@@ -233,25 +179,25 @@ class ZoneWizard:
         c.create_image(0, 0, image=self.dim, anchor="nw")
         self.crop_item = c.create_image(0, 0, anchor="nw")
         self.box = c.create_rectangle(0, 0, 0, 0, outline=ACC, width=2, state="hidden")
-        sub = "Arrastra un recuadro · R repetir · Esc cancelar" if self.action else \
-            "Arrastra un recuadro · Esc cancelar"
+        sub = "Arrastra un recuadro · R repetir · Esc cancelar"
         fb, fs = tkfont.Font(family=FT, size=10, weight="bold"), tkfont.Font(family=FT, size=8)
-        bw = min(w - 16, max(fb.measure(text), fs.measure(sub)) + 40)
-        c.create_image(w // 2, 10, image=rr(bw, 50, 12, BG_DEEP, outline=ACC), anchor="n")
-        c.create_text(w // 2, 25, text=text, fill=TXT, font=fb, width=bw - 20)
+        bw = min(w - 16, max(fb.measure(self.text), fs.measure(sub)) + 40)
+        c.create_image(w // 2, 10, image=rr(bw, 50, 12, BG, outline=ACC), anchor="n")
+        c.create_text(w // 2, 25, text=self.text, fill=TXT, font=fb, width=bw - 20)
         c.create_text(w // 2, 45, text=sub, fill=TXT2, font=fs)
         c.bind("<ButtonPress-1>", self._press)
         c.bind("<B1-Motion>", self._drag)
         c.bind("<ButtonRelease-1>", self._release)
-        t.bind("<Escape>", lambda e: self._end("Configuración cancelada"))
-        t.bind("<Button-3>", lambda e: self._end("Configuración cancelada"))
+        t.bind("<Escape>", lambda e: self._end("Zona cancelada"))
+        t.bind("<Button-3>", lambda e: self._end("Zona cancelada"))
         t.bind("<KeyPress-r>", lambda e: self._retry())
         t.focus_force()
 
     def _retry(self):
         self.top.destroy()
         self.top = None
-        self._before_capture()
+        core.force_foreground(self.app.dock.hwnd)
+        self.app.root.after(250, self._maybe_key)
 
     def _press(self, e):
         self.p0 = (e.x, e.y)
@@ -281,9 +227,8 @@ class ZoneWizard:
         if self.top:
             self.top.destroy()
         self.app.wizard_on = False
-        self.app._restore()
-        self.app._page()
-        self.app._toast(err or ok, warn=bool(err), secs=6)
+        self.app.build()
+        self.app.log(err or ok, WARN if err else OK)
 
 
 # ================================================================ app
@@ -295,342 +240,482 @@ class App:
             gcfg = self.cfg["games"].setdefault(G.id, {})
             for k, v in G.defaults.items():
                 gcfg.setdefault(k, v)
+            gcfg.setdefault("totals", {})
             self.games.append(G(gcfg))
-        self.sel = next((g for g in self.games if g.id == self.cfg["selected"]), self.games[0])
+        self.sel = None
         self.runner = core.Runner()
+        self.dock = dock.Dock()
 
         r = self.root = tk.Tk()
         r.tk.call("tk", "scaling", 96 / 72)
         r.title(APP)
-        r.configure(bg=BG_MAIN)
+        r.configure(bg=BG)
         r.overrideredirect(True)
-        pos = self.cfg.get("window") or {}
-        sw, sh = r.winfo_screenwidth(), r.winfo_screenheight()
-        x, y = pos.get("x", (sw - W) // 2), pos.get("y", (sh - H) // 2)
-        r.geometry(f"{W}x{H}+{x}+{y}")
-        r.attributes("-alpha", 0.0)
+        r.geometry(f"{PW}x300+-4000+-4000")
         self.icon = ImageTk.PhotoImage(Image.open(core.ASSETS / "afkore_mark.png").resize((64, 64)))
         r.iconphoto(True, self.icon)
-
-        c = self.c = tk.Canvas(r, width=W, height=H, bg=BG_MAIN, highlightthickness=0)
+        c = self.c = tk.Canvas(r, bg=BG, highlightthickness=0)
         c.pack(fill="both", expand=True)
+
         self.img = {
-            "mark": ImageTk.PhotoImage(Image.open(core.ASSETS / "afkore_mark.png").resize((28, 28), Image.LANCZOS)),
-            "avatar": avatar_photo(34, BG_DEEP, ring_w=3),
+            "mark": ImageTk.PhotoImage(Image.open(core.ASSETS / "afkore_mark.png").resize((22, 22), Image.LANCZOS)),
+            "mark_l": ImageTk.PhotoImage(Image.open(core.ASSETS / "afkore_mark.png").resize((26, 26),
+                                                                                            Image.LANCZOS)),
+            "av_s": round_photo(core.ASSETS / "avatar.png", 22),
         }
         for g in self.games:
-            self.img["logo_s_" + g.id] = rounded_photo(core.ASSETS / g.logo, 40, 10)
-            self.img["logo_l_" + g.id] = rounded_photo(core.ASSETS / g.logo, 76, 18)
+            self.img["logo_xs_" + g.id] = rounded_photo(core.ASSETS / g.logo, 20, 5)
+            self.img["logo_m_" + g.id] = rounded_photo(core.ASSETS / g.logo, 48, 11)
 
-        self.overlay = Overlay(r)
-        self.flash, self.keys = {}, {}
-        self.toast_until, self.fade, self.pulse = 0.0, 0.0, 0.0
-        self.modal = False
-        self.was_running = False
-        self.hover_btn = False
-        self.ran = False          # se inició desde que la ventana se ocultó
+        self.view = None
+        self.kind = None
+        self.L = None
+        self.keys, self.hover = {}, {}
         self.wizard_on = False
-        self.pill_msg = ("", 0.0)
-        self.upd_info, self.upd_state = None, ""
-        self.restart = False
-        self.rb_check, self.rb_size = 0.0, None
+        self.upd_info, self.upd_state, self.restart = None, "", False
+        self.logs = deque(maxlen=60)
+        self.last_hint, self.last_why, self.was_running = None, None, False
+        self.docked, self.dock_state, self.dock_t, self.dock_fail = False, "search", 0.0, 0
+        self.f11_t = 0.0
+        self.min_roblox = False
+        self.t_start, self.run_secs = None, 0.0
+        self.stat_seen, self.save_t = {}, 0.0
+        self.pulse = 0.0
         threading.Thread(target=lambda: setattr(self, "upd_info", update.check()), daemon=True).start()
         threading.Thread(target=ensure_shortcuts, args=(self.cfg,), daemon=True).start()
 
-        self._chrome()
-        self._sidebar()
-        self._page()
         self._win32()
-        r.bind("<Escape>", lambda e: self._close_modal())
+        self.picker()
+        r.bind("<FocusIn>", lambda e: self._roblox_below())
         self.tick()
         r.mainloop()
 
     # ------------------------------------------------------- ventana
     def _win32(self):
         self.root.update_idletasks()
-        u = ctypes.windll.user32
-        self.hwnd = u.GetParent(self.root.winfo_id())
-        ex = u.GetWindowLongW(self.hwnd, -20)
-        u.SetWindowLongW(self.hwnd, -20, (ex & ~0x80) | 0x40000)
-        try:
-            v = ctypes.c_int(2)
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(self.hwnd, 33, ctypes.byref(v), 4)
-        except Exception:  # noqa: BLE001
-            pass
+        self.hwnd = user32.GetParent(self.root.winfo_id())
+        ex = user32.GetWindowLongW(self.hwnd, -20)
+        user32.SetWindowLongW(self.hwnd, -20, (ex & ~0x80) | 0x40000)  # sale en la barra de tareas
         self.root.withdraw()
         self.root.after(10, self.root.deiconify)
 
-    def _minimize(self, how=6):
-        # 6 = minimizar; 7 = minimizar sin quitarle el foco a nadie. Sigue en la barra de tareas.
-        user32.ShowWindow(self.hwnd, how)
+    def _place(self, w, h, x, y):
+        self.root.geometry(f"{w}x{h}+{x}+{y}")
+        self.c.configure(width=w, height=h)
 
-    def _restore(self):
-        user32.ShowWindow(self.hwnd, 9)
-        user32.SetForegroundWindow(self.hwnd)
+    def _minimize(self):
+        if self.docked:
+            self.dock.minimize()
+            self.min_roblox = True
+        user32.ShowWindow(self.hwnd, 6)
 
     def _drag_start(self, e):
         self._drag = (e.x_root - self.root.winfo_x(), e.y_root - self.root.winfo_y())
 
     def _drag_move(self, e):
-        self.root.geometry(f"+{e.x_root - self._drag[0]}+{e.y_root - self._drag[1]}")
+        x, y = e.x_root - self._drag[0], e.y_root - self._drag[1]
+        self._drag_pos = (x, y)
+        self.root.geometry(f"+{x}+{y}")
+        if self.view == "main" and self.docked:
+            hx, hy = self.L["hole"][:2]
+            self.dock.move(x + hx, y + hy)
 
     def _drag_end(self, e):
-        self.cfg["window"] = {"x": self.root.winfo_x(), "y": self.root.winfo_y()}
+        if self.view != "main":
+            return
+        x, y = getattr(self, "_drag_pos", None) or (self.root.winfo_x(), self.root.winfo_y())
+        self._drag_pos = None
+        L = self.L
+        _, work = dock.monitor(x + L["W"] // 2, y + 20)
+        kind = pick_layout(work)
+        if kind != self.kind:
+            self.kind = kind
+            self.L = L = layout(kind)
+        # Que quepa entera en la pantalla en la que la sueltas (Roblox no puede quedar partido).
+        x = max(work[0], min(x, work[2] - L["W"]))
+        y = max(work[1], min(y, work[3] - L["H"]))
+        self.cfg["window"] = {"x": x, "y": y}
         core.save_config(self.cfg)
+        self.build(x, y)
 
-    def _hoverable(self, items, on_enter, on_leave, on_click):
+    def _hoverable(self, items, on_enter, on_leave, on_click, right=None):
         for it in items:
             self.c.tag_bind(it, "<Enter>", lambda e: (on_enter(), self.c.configure(cursor="hand2")))
             self.c.tag_bind(it, "<Leave>", lambda e: (on_leave(), self.c.configure(cursor="")))
             self.c.tag_bind(it, "<Button-1>", lambda e: on_click())
+            if right:
+                self.c.tag_bind(it, "<Button-3>", lambda e: right())
 
-    def _chrome(self):
+    def _button(self, x, y, w, h, text, fn, fill=CARD, hi=CARD_HI, fg=TXT2, font=(FT, 9), outline=None, right=None,
+                r=7):
         c = self.c
-        c.create_rectangle(0, 0, SIDE, H, fill=BG_SIDE, outline="")
-        c.create_line(SIDE, 0, SIDE, H, fill="#24252b")
-        drag = c.create_rectangle(0, 0, W - 90, 34, fill="", outline="")
-        c.tag_bind(drag, "<ButtonPress-1>", self._drag_start)
-        c.tag_bind(drag, "<B1-Motion>", self._drag_move)
-        c.tag_bind(drag, "<ButtonRelease-1>", self._drag_end)
+        b = c.create_image(x, y, image=rr(w, h, r, fill, outline=outline), anchor="nw")
+        t = c.create_text(x + w // 2, y + h // 2, text=text, fill=fg, font=font)
+        self._hoverable((b, t), lambda: c.itemconfigure(b, image=rr(w, h, r, hi, outline=outline)),
+                        lambda: c.itemconfigure(b, image=rr(w, h, r, fill, outline=outline)), fn, right)
+        return b, t
+
+    def _drag_zone(self, x0, y0, x1, y1):
+        z = self.c.create_rectangle(x0, y0, x1, y1, fill="", outline="")
+        self.c.tag_bind(z, "<ButtonPress-1>", self._drag_start)
+        self.c.tag_bind(z, "<B1-Motion>", self._drag_move)
+        self.c.tag_bind(z, "<ButtonRelease-1>", self._drag_end)
+
+    def _window_buttons(self, W):
+        c = self.c
         for i, (glyph, fn, hover) in enumerate([(G_CLOSE, self._quit, BAD), (G_MIN, self._minimize, CARD_HI)]):
-            x0 = W - 46 * (i + 1)
-            bg = c.create_rectangle(x0, 0, x0 + 46, 32, fill=BG_MAIN, outline="")
-            gl = c.create_text(x0 + 23, 16, text=glyph, fill=TXT2, font=(FI, 9))
+            x0 = W - 44 * (i + 1)
+            bg = c.create_rectangle(x0, 0, x0 + 44, HDR - 4, fill=BG, outline="")
+            gl = c.create_text(x0 + 22, (HDR - 4) // 2, text=glyph, fill=TXT2, font=(FI, 9))
             self._hoverable((bg, gl),
                             lambda b=bg, g=gl, h=hover: (c.itemconfigure(b, fill=h), c.itemconfigure(g, fill=TXT)),
-                            lambda b=bg, g=gl: (c.itemconfigure(b, fill=BG_MAIN), c.itemconfigure(g, fill=TXT2)),
-                            fn)
+                            lambda b=bg, g=gl: (c.itemconfigure(b, fill=BG), c.itemconfigure(g, fill=TXT2)), fn)
+        return W - 88
 
-    # ------------------------------------------------------ sidebar
-    def _sidebar(self):
+    def _discord(self, x_right, y):
+        """Botón de Discord terminado en x_right. Devuelve su borde izquierdo."""
         c = self.c
-        c.create_image(18, 22, image=self.img["mark"], anchor="nw")
-        c.create_text(54, 36, text=APP, fill=TXT, font=(FD, 15, "bold"), anchor="w")
-        c.create_text(SIDE - 18, 37, text=f"v{VERSION}", fill=TXT3, font=(FT, 8), anchor="e")
+        w = 86
+        x = x_right - w
+        b = c.create_image(x, y, image=rr(w, 26, 13, CARD), anchor="nw")
+        g = c.create_text(x + 18, y + 13, text=G_CHAT, fill="#8c9eff", font=(FI, 9))
+        t = c.create_text(x + 31, y + 13, text="Discord", fill=TXT2, font=(FT, 9, "bold"), anchor="w")
+        self._hoverable((b, g, t), lambda: c.itemconfigure(b, image=rr(w, 26, 13, CARD_HI)),
+                        lambda: c.itemconfigure(b, image=rr(w, 26, 13, CARD)), lambda: webbrowser.open(DISCORD))
+        return x
 
-        c.create_image(14, 66, image=rr(SIDE - 28, 34, 8, BG_DEEP, outline="#23242a"), anchor="nw")
-        c.create_text(30, 83, text=G_SEARCH, fill=TXT3, font=(FI, 9))
-        self.q = tk.StringVar()
-        e = self.search = tk.Entry(self.root, textvariable=self.q, bd=0, bg=BG_DEEP, fg=TXT, insertbackground=TXT,
-                                   font=(FT, 10), relief="flat", highlightthickness=0)
-        self.search_win = c.create_window(44, 83, window=e, anchor="w", width=SIDE - 70, height=22)
-        self._ph_on = True
-        e.insert(0, "Buscar juego")
-        e.configure(fg=TXT3)
-
-        def fin(ev):
-            if self._ph_on:
-                self._ph_on = False
-                e.delete(0, "end")
-                e.configure(fg=TXT)
-
-        def fout(ev):
-            if not self.q.get():
-                self._ph_on = True
-                e.insert(0, "Buscar juego")
-                e.configure(fg=TXT3)
-
-        e.bind("<FocusIn>", fin)
-        e.bind("<FocusOut>", fout)
-        e.bind("<Escape>", lambda ev: self.root.focus_set())
-        self.q.trace_add("write", lambda *a: self._list())
-
-        c.create_text(20, 124, text="JUEGOS", fill=TXT3, font=(FT, 8, "bold"), anchor="w")
-        self._list()
-
-        # Panel del creador (abajo)
-        c.create_rectangle(0, H - 62, SIDE, H, fill=BG_DEEP, outline="")
-        bg = c.create_rectangle(8, H - 54, SIDE - 8, H - 8, fill=BG_DEEP, outline="")
-        av = c.create_image(14, H - 52, image=self.img["avatar"], anchor="nw")
-        n1 = c.create_text(60, H - 39, text=CREATOR, fill=TXT, font=(FT, 10, "bold"), anchor="w")
-        n2 = c.create_text(60, H - 21, text="Creador · Créditos", fill=TXT3, font=(FT, 8), anchor="w")
-        gi = c.create_text(SIDE - 26, H - 31, text=G_INFO, fill=TXT3, font=(FI, 10))
-        self._hoverable((bg, av, n1, n2, gi),
-                        lambda: (c.itemconfigure(bg, fill="#1b1c21"), c.itemconfigure(gi, fill=TXT)),
-                        lambda: (c.itemconfigure(bg, fill=BG_DEEP), c.itemconfigure(gi, fill=TXT3)),
-                        self._credits)
-        c.tag_raise(av)
-        c.tag_raise(n1)
-        c.tag_raise(n2)
-        c.tag_raise(gi)
-
-    def _list(self):
+    def _credit(self, x_right, y):
         c = self.c
-        c.delete("list")
-        q = "" if getattr(self, "_ph_on", True) else self.q.get().strip().lower()
-        y = 136
-        shown = [g for g in self.games if q in g.name.lower() or q in g.platform.lower()]
-        for g in shown:
-            sel = g is self.sel
-            bg = c.create_image(10, y, image=rr(SIDE - 20, 58, 10, CARD if sel else BG_SIDE), anchor="nw",
-                                tags="list")
-            ic = c.create_image(20, y + 9, image=self.img["logo_s_" + g.id], anchor="nw", tags="list")
-            name = g.name if len(g.name) <= 21 else g.name[:20] + "…"
-            t1 = c.create_text(70, y + 21, text=name, fill=TXT if sel else TXT2, font=(FT, 10, "bold"),
-                               anchor="w", tags="list")
-            t2 = c.create_text(70, y + 39, text=f"{g.platform} · {len(g.modes)} modos", fill=TXT3, font=(FT, 8),
-                               anchor="w", tags="list")
-            dot = c.create_oval(52, y + 41, 62, y + 51, fill=OK, outline=CARD if sel else BG_SIDE, width=2,
-                                tags=("list", "rundot_" + g.id), state="hidden")
-            if not sel:
-                self._hoverable((bg, ic, t1, t2),
-                                lambda b=bg: c.itemconfigure(b, image=rr(SIDE - 20, 58, 10, "#1c1d22")),
-                                lambda b=bg: c.itemconfigure(b, image=rr(SIDE - 20, 58, 10, BG_SIDE)),
-                                lambda gg=g: self._select(gg))
-            y += 62
-            del dot
-        if not shown:
-            c.create_text(SIDE // 2, y + 24, text="Sin resultados", fill=TXT3, font=(FT, 9), tags="list")
-            return
-        if not q:
-            c.create_image(10, y, image=rr(SIDE - 20, 58, 10, BG_SIDE, outline="#26272d"), anchor="nw", tags="list")
-            c.create_text(SIDE // 2, y + 29, text="Más juegos muy pronto", fill=TXT3, font=(FT, 9), tags="list")
+        f = tkfont.Font(family=FT, size=9)
+        w = f.measure(CREATOR) + 36
+        x = x_right - w
+        c.create_image(x, y + 2, image=self.img["av_s"], anchor="nw")
+        c.create_text(x + 29, y + 13, text=CREATOR, fill=TXT2, font=(FT, 9), anchor="w")
+        return x
 
-    def _select(self, g):
-        if self.runner.running:
-            return
+    # -------------------------------------------------------- elegir
+    def picker(self):
+        """Ventana pequeña, encima de todo, para elegir el juego."""
+        self.view, self.sel = "picker", None
+        self._undock()
+        c = self.c
+        c.delete("all")
+        n = len(self.games)
+        ph = 132 + n * 76 + 34 + 56
+        _, work = dock.monitor(*dock.cursor())
+        x = (work[0] + work[2] - PW) // 2
+        y = (work[1] + work[3] - ph) // 2
+        self._place(PW, ph, x, y)
+        self.root.attributes("-topmost", True)
+        c.create_rectangle(0, 0, PW - 1, ph - 1, outline=LINE, fill=BG)
+        self._drag_zone(0, 0, PW - 44, 48)
+        c.create_image(18, 13, image=self.img["mark_l"], anchor="nw")
+        c.create_text(52, 26, text=APP, fill=TXT, font=(FD, 13, "bold"), anchor="w")
+        c.create_text(52 + tkfont.Font(family=FD, size=13, weight="bold").measure(APP) + 8, 28, text=f"v{VERSION}",
+                      fill=TXT3, font=(FT, 8), anchor="w")
+        bg = c.create_rectangle(PW - 44, 1, PW - 1, 44, fill=BG, outline="")
+        gl = c.create_text(PW - 22, 23, text=G_CLOSE, fill=TXT2, font=(FI, 9))
+        self._hoverable((bg, gl), lambda: (c.itemconfigure(bg, fill=BAD), c.itemconfigure(gl, fill=TXT)),
+                        lambda: (c.itemconfigure(bg, fill=BG), c.itemconfigure(gl, fill=TXT2)), self._quit)
+
+        c.create_text(22, 78, text="Elige un juego", fill=TXT, font=(FD, 19, "bold"), anchor="w")
+        c.create_text(22, 104, text="Roblox se pegará a afkore. Puedes abrirlo antes o después.", fill=TXT2,
+                      font=(FT, 9), anchor="w")
+        y = 128
+        for g in self.games:
+            w = PW - 40
+            b = c.create_image(20, y, image=rr(w, 68, 12, CARD), anchor="nw")
+            lg = c.create_image(30, y + 10, image=self.img["logo_m_" + g.id], anchor="nw")
+            t1 = c.create_text(92, y + 25, text=g.name, fill=TXT, font=(FT, 11, "bold"), anchor="w")
+            t2 = c.create_text(92, y + 45, text=" · ".join(m[1] for m in g.modes), fill=TXT3, font=(FT, 9),
+                               anchor="w")
+            ch = c.create_text(20 + w - 22, y + 34, text=G_NEXT, fill=TXT3, font=(FI, 10))
+            self._hoverable((b, lg, t1, t2, ch),
+                            lambda b=b, ch=ch: (c.itemconfigure(b, image=rr(w, 68, 12, CARD_HI)),
+                                                c.itemconfigure(ch, fill=ACC)),
+                            lambda b=b, ch=ch: (c.itemconfigure(b, image=rr(w, 68, 12, CARD)),
+                                                c.itemconfigure(ch, fill=TXT3)),
+                            lambda gg=g: self.open_game(gg))
+            y += 76
+        c.create_text(PW // 2, y + 10, text="Más juegos muy pronto", fill=TXT3, font=(FT, 9))
+        fy = ph - 46
+        c.create_line(1, fy - 10, PW - 1, fy - 10, fill=LINE)
+        c.create_image(22, fy + 2, image=self.img["av_s"], anchor="nw")
+        c.create_text(52, fy + 13, text=f"Hecho por {CREATOR}", fill=TXT2, font=(FT, 9), anchor="w")
+        self._discord(PW - 20, fy)
+
+    def open_game(self, g):
         self.sel = g
-        self.cfg["selected"] = g.id
-        core.save_config(self.cfg)
-        self._list()
-        self._page()
-
-    # --------------------------------------------------------- página
-    def _page(self):
-        c, g = self.c, self.sel
-        c.delete("page")
-        X = SIDE + 26
-        R = W - 26
-        c.create_image(X, 46, image=self.img["logo_l_" + g.id], anchor="nw", tags="page")
-        c.create_text(X + 94, 68, text=g.name, fill=TXT, font=(FD, 18, "bold"), anchor="w", tags="page")
-        c.create_text(X + 94, 94, text=f"{g.platform} · Solo lee la pantalla, sin inyectar nada", fill=TXT2,
-                      font=(FT, 9), anchor="w", tags="page")
-        self.chip_bg = c.create_image(X + 94, 112, image=rr(96, 22, 11, CARD), anchor="nw", tags="page")
-        self.chip_dot = c.create_oval(X + 104, 119, X + 112, 127, fill=TXT3, outline="", tags="page")
-        self.chip_txt = c.create_text(X + 118, 123, text="Listo", fill=TXT2, font=(FT, 8, "bold"), anchor="w",
-                                      tags="page")
-
-        c.create_text(X, 150, text="MODO", fill=TXT3, font=(FT, 8, "bold"), anchor="w", tags="page")
-        cw = (R - X - 12) // 2
-        for i, (mid, title, desc) in enumerate(g.modes):
-            x0 = X + i * (cw + 12)
-            sel = g.cfg["mode"] == mid
-            bg = c.create_image(x0, 162, image=rr(cw, 82, 12, "#2a221f" if sel else CARD,
-                                                  outline=ACC if sel else LINE, width=1), anchor="nw", tags="page")
-            gl = c.create_text(x0 + 22, 184, text=G_EGG if mid == "egg" else G_TRAIN,
-                               fill=ACC if sel else TXT3, font=(FI, 13), tags="page")
-            t = c.create_text(x0 + 42, 184, text=title, fill=TXT, font=(FT, 11, "bold"), anchor="w", tags="page")
-            d = c.create_text(x0 + 16, 204, text=desc, fill=TXT2, font=(FT, 9), anchor="nw", width=cw - 30,
-                              tags="page")
-            rad = c.create_oval(x0 + cw - 30, 176, x0 + cw - 14, 192, outline=ACC if sel else "#4a4b53",
-                                width=2, fill=ACC if sel else "", tags="page")
-            if sel:
-                c.create_text(x0 + cw - 22, 184, text=G_CHECK, fill="#1e1f24", font=(FI, 7), tags="page")
-            else:
-                self._hoverable((bg, gl, t, d, rad),
-                                lambda b=bg: c.itemconfigure(b, image=rr(cw, 82, 12, CARD_HI, outline="#44454d")),
-                                lambda b=bg: c.itemconfigure(b, image=rr(cw, 82, 12, CARD, outline=LINE)),
-                                lambda m=mid: self._mode(m))
-
-        # Botón principal
-        y0 = 262
-        self.btn = c.create_image(X, y0, image=rr(190, 46, 10, ACC), anchor="nw", tags="page")
-        self.btn_t = c.create_text(X + 82, y0 + 23, text="Iniciar", fill="#1a1006", font=(FD, 12, "bold"),
-                                   tags="page")
-        c.create_image(X + 146, y0 + 12, image=rr(30, 22, 6, "#e0602a"), anchor="nw", tags=("page", "keycap"))
-        self.btn_k = c.create_text(X + 161, y0 + 23, text="F6", fill="#1a1006", font=(FT, 8, "bold"), tags="page")
-        self._hoverable([self.btn, self.btn_t, self.btn_k] + list(c.find_withtag("keycap")),
-                        lambda: self._btn_hover(True), lambda: self._btn_hover(False), self._toggle)
-
-        # Ajuste fino de la barra (solo Auto Huevo)
-        ax = X + 214
-        if g.cfg["mode"] == "egg":
-            c.create_text(ax, y0 + 8, text="AJUSTE DE LA BARRA", fill=TXT3, font=(FT, 7, "bold"), anchor="w",
-                          tags="page")
-            for j, (glyph, delta) in enumerate([(G_MINUS, -1), (G_PLUS, 1)]):
-                bx = ax + j * 92
-                b = c.create_image(bx, y0 + 18, image=rr(28, 26, 7, CARD), anchor="nw", tags="page")
-                gl = c.create_text(bx + 14, y0 + 31, text=glyph, fill=TXT2, font=(FI, 8), tags="page")
-                self._hoverable((b, gl), lambda b=b: c.itemconfigure(b, image=rr(28, 26, 7, CARD_HI)),
-                                lambda b=b: c.itemconfigure(b, image=rr(28, 26, 7, CARD)),
-                                lambda d=delta: self._offset(d))
-            self.off_t = c.create_text(ax + 60, y0 + 31, text="", fill=TXT, font=(FT, 10, "bold"), tags="page")
-            self._offset(0)
+        self.root.attributes("-topmost", False)
+        cx, cy = self.root.winfo_x() + PW // 2, self.root.winfo_y() + 150
+        pos = self.cfg.get("window") or {}
+        if "x" in pos:
+            mon, _ = dock.monitor(pos["x"] + 50, pos["y"] + 20)
+            if mon[0] <= pos["x"] + 50 < mon[2] and mon[1] <= pos["y"] + 20 < mon[3]:
+                cx, cy = pos["x"] + 50, pos["y"] + 20
+        _, work = dock.monitor(cx, cy)
+        self.kind = pick_layout(work)
+        self.L = L = layout(self.kind)
+        if "x" in pos and (cx, cy) == (pos["x"] + 50, pos["y"] + 20):
+            x, y = pos["x"], pos["y"]
         else:
-            self.off_t = None
-        # Zonas (para Roblox en ventana): cada una por separado
-        zx = R - 152
-        c.create_text(zx, y0 + 8, text="ZONAS", fill=TXT3, font=(FT, 7, "bold"), anchor="w", tags="page")
-        for j, (key, label) in enumerate([("throw", "THROW"), ("bar", "Barra")]):
-            bx, has = zx + j * 66, g.has_zone(key)
-            col = OK if has else LINE
-            b = c.create_image(bx, y0 + 18, image=rr(60, 26, 7, CARD, outline=col), anchor="nw", tags="page")
-            t = c.create_text(bx + 30, y0 + 31, text=label, fill=TXT if has else TXT2, font=(FT, 8, "bold"),
-                              tags="page")
-            self._hoverable((b, t),
-                            lambda b=b, col=col: c.itemconfigure(b, image=rr(60, 26, 7, CARD_HI, outline=col)),
-                            lambda b=b, col=col: c.itemconfigure(b, image=rr(60, 26, 7, CARD, outline=col)),
-                            lambda k=key: self._zones(k))
-            for it in (b, t):
-                c.tag_bind(it, "<Button-3>", lambda e, k=key: self._zones_reset(k))
-        vx = R - 6
-        self.vol = c.create_text(vx, y0 + 23, text=G_VOL if self.cfg["sound"] else G_MUTE, fill=TXT2,
-                                 font=(FI, 12), tags="page")
-        self._hoverable((self.vol,), lambda: c.itemconfigure(self.vol, fill=TXT),
-                        lambda: c.itemconfigure(self.vol, fill=TXT2), self._sound)
+            x, y = (work[0] + work[2] - L["W"]) // 2, (work[1] + work[3] - L["H"]) // 2
+        x = max(work[0], min(x, work[2] - L["W"]))
+        y = max(work[1], min(y, work[3] - L["H"]))
+        self.view = "main"
+        self.logs.clear()
+        self.run_secs, self.stat_seen = 0.0, dict(g.stats)
+        self.log(f"{g.name} elegido")
+        self.dock_state, self.dock_t, self.dock_fail = "search", 0.0, 0
+        self.build(x, y)
 
-        # Estadísticas
-        sy = 326
-        c.create_image(X, sy, image=rr(R - X, 70, 12, CARD), anchor="nw", tags="page")
-        labels = [("throws", "Lanzamientos"), ("perfect", "Perfect"), ("frame", "Frame perfect"), ("x2", "Clics x2")]
-        if g.cfg["mode"] == "train":
-            labels = [("x2", "Clics x2"), ("react", "Reacción"), ("fps", "Captura"), ("time", "Tiempo")]
-        colw = (R - X) / len(labels)
-        self.stat_items = {}
-        for i, (k, lab) in enumerate(labels):
-            cx = X + colw * i + 18
-            if i:
-                c.create_line(X + colw * i, sy + 16, X + colw * i, sy + 54, fill=LINE, tags="page")
-            self.stat_items[k] = c.create_text(cx, sy + 28, text="0", fill=TXT, font=(FD, 16, "bold"), anchor="w",
-                                               tags="page")
-            c.create_text(cx, sy + 51, text=lab, fill=TXT3, font=(FT, 8), anchor="w", tags="page")
+    # ---------------------------------------------------- ventana principal
+    def build(self, x=None, y=None):
+        if self.view != "main":
+            return
+        L, g, c = self.L, self.sel, self.c
+        if x is None:
+            x, y = self.root.winfo_x(), self.root.winfo_y()
+        W, H = L["W"], L["H"]
+        c.delete("all")
+        self.hover = {}
+        self._place(W, H, x, y)
+        c.create_rectangle(0, 0, W - 1, H - 1, outline=LINE, fill=BG)
 
-        # Estado
-        ly = 410
-        c.create_image(X, ly, image=rr(R - X, 58, 12, BG_DEEP, outline="#24252b"), anchor="nw", tags="page")
-        self.st_phase = c.create_text(X + 18, ly + 20, text="", fill=TXT, font=(FT, 10, "bold"), anchor="w",
-                                      tags="page")
-        self.st_hint = c.create_text(X + 18, ly + 40, text="", fill=TXT2, font=(FT, 9), anchor="w", tags="page",
-                                     width=R - X - 150)
-        self.st_meta = c.create_text(R - 16, ly + 20, text="", fill=TXT3, font=(FT, 8), anchor="e", tags="page")
-        c.create_text(X, H - 24, text="F6 iniciar o parar · F8 cerrar", fill=TXT3, font=(FT, 8), anchor="w",
-                      tags="page")
-        self.upd_t = c.create_text(R, H - 24, text=f"v{VERSION}", fill=TXT3, font=(FT, 8), anchor="e",
-                                   tags="page")
+        # Cabecera
+        right = self._window_buttons(W)
+        self._drag_zone(0, 0, right, HDR - 4)
+        c.create_image(14, 11, image=self.img["mark"], anchor="nw")
+        c.create_text(44, 22, text=APP, fill=TXT, font=(FD, 12, "bold"), anchor="w")
+        vx = 44 + tkfont.Font(family=FD, size=12, weight="bold").measure(APP) + 7
+        self.upd_t = c.create_text(vx, 23, text=f"v{VERSION}", fill=TXT3, font=(FT, 8), anchor="w")
         c.tag_bind(self.upd_t, "<Enter>", lambda e: self.upd_info and c.configure(cursor="hand2"))
         c.tag_bind(self.upd_t, "<Leave>", lambda e: c.configure(cursor=""))
         c.tag_bind(self.upd_t, "<Button-1>", lambda e: self._update())
+        gx = 190
+        fw = tkfont.Font(family=FT, size=9).measure(g.name)
+        c.create_image(gx, 9, image=rr(fw + 44, 26, 13, CARD), anchor="nw")
+        c.create_image(gx + 4, 12, image=self.img["logo_xs_" + g.id], anchor="nw")
+        c.create_text(gx + 31, 22, text=g.name, fill=TXT2, font=(FT, 9), anchor="w")
+        dx = self._discord(right - 8, 9)
+        self._credit(dx - 12, 9)
+
+        # Hueco de Roblox
+        hx0, hy0, hx1, hy1 = L["hole"]
+        c.create_rectangle(hx0 - 1, hy0 - 1, hx1, hy1, outline=LINE, fill=HOLE)
+        self.ph_t1 = c.create_text((hx0 + hx1) // 2, (hy0 + hy1) // 2 - 12, text="", fill=TXT, font=(FD, 14, "bold"))
+        self.ph_t2 = c.create_text((hx0 + hx1) // 2, (hy0 + hy1) // 2 + 14, text="", fill=TXT2, font=(FT, 9),
+                                   width=RW - 120, justify="center")
+        for it in (self.ph_t1, self.ph_t2):
+            c.tag_bind(it, "<Button-1>", lambda e: self._fix_fullscreen(force=True))
+
+        self._panel()
+        self._bottom()
+        self._paint_btn()
+        self.root.update_idletasks()
+        self.hwnd = user32.GetParent(self.root.winfo_id())
+        if self.docked:
+            self.dock.move(x + hx0, y + hy0)
+            dock.set_hole(self.hwnd, W, H, L["hole"])
+        else:
+            dock.set_hole(self.hwnd, W, H, None)
+        self.dock_t = 0.0
+
+    def _panel(self):
+        c, g, L = self.c, self.sel, self.L
+        x0, y0, x1, y1 = L["panel"]
+        c.create_image(x0, y0, image=rr(x1 - x0, y1 - y0, 12, PANEL), anchor="nw")
+        P = 16
+        vertical = L["kind"] == "wide"
+        if vertical:
+            mx, my, mw = x0 + P, y0 + P, x1 - x0 - 2 * P
+            sx, sw, sy1 = mx, mw, y1 - P
+        else:
+            half = (x1 - x0) // 2
+            mx, my, mw = x0 + P, y0 + P, half - P - 8
+            sx, sw, sy1 = x0 + half + 8, half - P - 8, y1 - P
+
+        # Modos
+        c.create_text(mx, my + 6, text="MODO", fill=TXT3, font=(FT, 8, "bold"), anchor="w")
+        y = my + 20
+        ch = 58 if vertical else 50
+        for mid, title, desc in g.modes:
+            sel = g.cfg["mode"] == mid
+            fill, out = ("#261d18", ACC) if sel else (CARD, LINE)
+            bg = c.create_image(mx, y, image=rr(mw, ch, 10, fill, outline=out), anchor="nw")
+            gl = c.create_text(mx + 22, y + ch // 2, text=G_EGG if mid == "egg" else G_TRAIN,
+                               fill=ACC if sel else TXT3, font=(FI, 12))
+            if vertical:
+                t = c.create_text(mx + 44, y + 20, text=title, fill=TXT, font=(FT, 10, "bold"), anchor="w")
+                d = c.create_text(mx + 44, y + 39, text=desc, fill=TXT3, font=(FT, 8), anchor="w")
+            else:
+                t = c.create_text(mx + 44, y + ch // 2, text=title, fill=TXT, font=(FT, 10, "bold"), anchor="w")
+                d = t
+            rad = c.create_oval(mx + mw - 30, y + ch // 2 - 8, mx + mw - 14, y + ch // 2 + 8,
+                                outline=ACC if sel else "#4a4b53", width=2, fill=ACC if sel else "")
+            if sel:
+                c.create_text(mx + mw - 22, y + ch // 2, text=G_CHECK, fill=PANEL, font=(FI, 7))
+            else:
+                self._hoverable((bg, gl, t, d, rad),
+                                lambda b=bg: c.itemconfigure(b, image=rr(mw, ch, 10, CARD_HI, outline="#44454d")),
+                                lambda b=bg: c.itemconfigure(b, image=rr(mw, ch, 10, CARD, outline=LINE)),
+                                lambda m=mid: self._mode(m))
+            y += ch + 8
+
+        # Opciones del modo (debajo de los modos en vertical; a la derecha en horizontal)
+        if vertical:
+            oy, ox, ow = y + 14, mx, mw
+        else:
+            oy, ox, ow = my, sx, sw
+        if g.cfg["mode"] == "egg":
+            c.create_text(ox, oy + 6, text="AJUSTE DE LA BARRA", fill=TXT3, font=(FT, 8, "bold"), anchor="w")
+            bx = ox + ow - 110
+            self._button(bx, oy - 6, 26, 24, G_MINUS, lambda: self._offset(-1), font=(FI, 8))
+            self.off_t = c.create_text(bx + 55, oy + 6, text="", fill=TXT, font=(FT, 9, "bold"))
+            self._button(bx + 84, oy - 6, 26, 24, G_PLUS, lambda: self._offset(1), font=(FI, 8))
+            self._offset(0)
+            zy = oy + 30
+            c.create_text(ox, zy + 6, text="ZONAS", fill=TXT3, font=(FT, 8, "bold"), anchor="w")
+            for j, (key, label) in enumerate([("throw", "THROW"), ("bar", "Barra")]):
+                has = g.has_zone(key)
+                self._button(ox + ow - 128 + j * 66, zy - 6, 62, 24, label, lambda k=key: self._zones(k),
+                             fg=TXT if has else TXT2, font=(FT, 8, "bold"), outline=OK if has else None,
+                             right=lambda k=key: self._zones_reset(k))
+        else:
+            self.off_t = None
+            c.create_text(ox, oy, text="Pulsa cada x2 morado en cuanto sale mientras entrenas.", fill=TXT3,
+                          font=(FT, 9), anchor="nw", width=ow)
+
+        if vertical:
+            ky = oy + (74 if g.cfg["mode"] == "egg" else 50)
+            c.create_text(ox, ky + 6, text="ATAJOS", fill=TXT3, font=(FT, 8, "bold"), anchor="w")
+            for i, (k, t) in enumerate([("F6", "Iniciar o parar"), ("F8", "Cerrar afkore")]):
+                yy = ky + 26 + i * 28
+                c.create_image(ox, yy - 11, image=rr(30, 22, 6, CARD, outline=LINE), anchor="nw")
+                c.create_text(ox + 15, yy, text=k, fill=TXT2, font=(FT, 8, "bold"))
+                c.create_text(ox + 42, yy, text=t, fill=TXT2, font=(FT, 9), anchor="w")
+
+        # Estado y botón
+        by = sy1 - 46
+        self.btn = c.create_image(sx, by, image=rr(sw, 46, 10, ACC), anchor="nw")
+        self.btn_t = c.create_text(sx + sw // 2 - 14, by + 23, text="Iniciar", fill="#1a1006", font=(FD, 12, "bold"))
+        self.btn_k_bg = c.create_image(sx + sw // 2 + 26, by + 12, image=rr(30, 22, 6, "#e0602a"), anchor="nw")
+        self.btn_k = c.create_text(sx + sw // 2 + 41, by + 23, text="F6", fill="#1a1006", font=(FT, 8, "bold"))
+        self._hoverable((self.btn, self.btn_t, self.btn_k_bg, self.btn_k),
+                        lambda: self._btn_hover(True), lambda: self._btn_hover(False), self._toggle)
+        self.hover_btn = False
+        st = by - 70 if vertical else by - 58
+        self.st_dot = c.create_oval(sx, st + 4, sx + 8, st + 12, fill=TXT3, outline="")
+        self.st_phase = c.create_text(sx + 16, st + 8, text="", fill=TXT, font=(FT, 10, "bold"), anchor="w")
+        self.st_meta = c.create_text(sx + sw, st + 8, text="", fill=TXT3, font=(FT, 8), anchor="e")
+        self.st_hint = c.create_text(sx, st + 24, text="", fill=TXT2, font=(FT, 9), anchor="nw", width=sw)
+
+    def _bottom(self):
+        c, g, L = self.c, self.sel, self.L
+        x0, y0, x1, y1 = L["bottom"]
+        W = x1 - x0
+        c.create_image(x0, y0, image=rr(W, y1 - y0, 12, PANEL), anchor="nw")
+        fr = [0.38, 0.22, 0.25, 0.15]
+        xs = [x0]
+        for f in fr:
+            xs.append(xs[-1] + int(W * f))
+        xs[-1] = x1
+        titles = ["Proceso", "Ajustes", "Estadísticas", "Webhooks"]
+        for i, t in enumerate(titles):
+            if i:
+                c.create_line(xs[i], y0 + 12, xs[i], y1 - 12, fill=LINE)
+            c.create_text(xs[i] + 16, y0 + 20, text=t, fill=TXT, font=(FT, 10, "bold"), anchor="w")
+
+        # Proceso: las últimas líneas de lo que va haciendo
+        self.log_box = (xs[0] + 16, y0 + 38, xs[1] - 12, y1 - 10)
+        self.log_items = []
+        n = (y1 - 10 - (y0 + 38)) // 16
+        for i in range(n):
+            self.log_items.append(c.create_text(xs[0] + 16, y0 + 44 + i * 16, text="", fill=TXT2, font=(FM, 8),
+                                                anchor="w"))
+        self._paint_log()
+
+        # Ajustes
+        bx, bw = xs[1] + 14, xs[2] - xs[1] - 28
+        opts = [("Cambiar de juego", self._change_game),
+                ("Sonido: " + ("sí" if self.cfg["sound"] else "no"), self._sound),
+                ("Abrir carpeta", lambda: os.startfile(str(core.DATA))),
+                ("Ver informe", self._open_report)]
+        for i, (text, fn) in enumerate(opts):
+            self._button(bx, y0 + 36 + i * 27, bw, 23, text, fn, font=(FT, 8))
+
+        # Estadísticas: sesión y total
+        sx0, sx1 = xs[2] + 16, xs[3] - 16
+        c.create_text(sx1 - 58, y0 + 40, text="Sesión", fill=TXT3, font=(FT, 8), anchor="e")
+        c.create_text(sx1, y0 + 40, text="Total", fill=TXT3, font=(FT, 8), anchor="e")
+        rows = [("throws", "Huevos"), ("perfect", "PERFECT"), ("x2", "Clics x2")]
+        if g.cfg["mode"] == "train":
+            rows = [("x2", "Clics x2"), ("time", "Tiempo")]
+        self.stat_items = {}
+        for i, (k, lab) in enumerate(rows):
+            yy = y0 + 62 + i * 22
+            c.create_text(sx0, yy, text=lab, fill=TXT2, font=(FT, 9), anchor="w")
+            a = c.create_text(sx1 - 58, yy, text="0", fill=TXT, font=(FT, 9, "bold"), anchor="e")
+            b = c.create_text(sx1, yy, text="0", fill=TXT2, font=(FT, 9), anchor="e")
+            self.stat_items[k] = (a, b)
+
+        # Webhooks (más adelante)
+        wx = xs[3] + 16
+        c.create_image(wx, y0 + 38, image=rr(16, 16, 4, CARD, outline=LINE), anchor="nw")
+        c.create_text(wx + 24, y0 + 46, text="Activar", fill=TXT3, font=(FT, 9), anchor="w")
+        c.create_text(wx, y0 + 70, text="Próximamente: avisos en tu Discord.", fill=TXT3, font=(FT, 8),
+                      anchor="nw", width=xs[4] - wx - 12)
+
+    # -------------------------------------------------------- acciones
+    def log(self, text, col=TXT2):
+        if not text or (self.logs and self.logs[-1][1] == text):
+            return
+        self.logs.append((time.strftime("%H:%M:%S"), text, col))
+        if self.view == "main":
+            self._paint_log()
+
+    def _paint_log(self):
+        items = getattr(self, "log_items", [])
+        if not items:
+            return
+        x0, _, x1, _ = self.log_box
+        maxc = max(10, (x1 - x0) // 6 - 10)
+        lines = list(self.logs)[-len(items):]
+        lines = [None] * (len(items) - len(lines)) + lines
+        for it, ln in zip(items, lines):
+            if ln is None:
+                self.c.itemconfigure(it, text="")
+                continue
+            t, text, col = ln
+            text = text if len(text) <= maxc else text[:maxc - 1] + "…"
+            self.c.itemconfigure(it, text=f"{t}  {text}", fill=col)
 
     def _btn_hover(self, on):
         self.hover_btn = on
         self._paint_btn()
 
     def _paint_btn(self):
+        if self.view != "main":
+            return
         run = self.runner.running
-        col = (BAD if run else ACC)
-        if self.hover_btn:
+        col = BAD if run else (ACC if self.docked else "#3a3b42")
+        if self.hover_btn and (run or self.docked):
             col = mix(col, "#ffffff", 0.12)
-        self.c.itemconfigure(self.btn, image=rr(190, 46, 10, col))
-        self.c.itemconfigure(self.btn_t, text="Detener" if run else "Iniciar")
-        for it in self.c.find_withtag("keycap"):
-            self.c.itemconfigure(it, image=rr(30, 22, 6, mix(col, "#000000", 0.14)))
+        sw = (self.L["panel"][2] - self.L["panel"][0]) - 32
+        if self.L["kind"] != "wide":
+            sw = (self.L["panel"][2] - self.L["panel"][0]) // 2 - 24
+        fg = "#1a1006" if (run or self.docked) else TXT3
+        self.c.itemconfigure(self.btn, image=rr(sw, 46, 10, col))
+        self.c.itemconfigure(self.btn_t, text="Detener" if run else "Iniciar", fill=fg)
+        self.c.itemconfigure(self.btn_k_bg, image=rr(30, 22, 6, mix(col, "#000000", 0.14)))
+        self.c.itemconfigure(self.btn_k, fill=fg)
 
     def _mode(self, m):
         if self.runner.running:
             return
         self.sel.cfg["mode"] = m
         core.save_config(self.cfg)
-        self._page()
+        self.build()
 
     def _offset(self, d):
         g = self.sel
@@ -639,92 +724,73 @@ class App:
         if self.off_t:
             self.c.itemconfigure(self.off_t, text=f"{v:+d} ms" if v else "0 ms")
         if d:
-            self._toast("Positivo = clic más tarde · negativo = más pronto")
+            self.log("Ajuste: positivo = clic más tarde, negativo = antes")
             core.save_config(self.cfg)
 
     def _sound(self):
         self.cfg["sound"] = not self.cfg["sound"]
-        self.c.itemconfigure(self.vol, text=G_VOL if self.cfg["sound"] else G_MUTE)
         core.save_config(self.cfg)
+        self.build()
 
-    def _toast(self, text, warn=False, secs=3.0):
-        self.toast = (text, warn)
-        self.toast_until = time.perf_counter() + secs
-
-    # ------------------------------------------------------- créditos
-    def _credits(self):
-        if self.modal:
-            return
-        c = self.c
-        self.modal = True
-        c.itemconfigure(self.search_win, state="hidden")
-        dim = Image.new("RGBA", (W, H), (0, 0, 0, 150))
-        self.img["dim"] = ImageTk.PhotoImage(dim)
-        bd = c.create_image(0, 0, image=self.img["dim"], anchor="nw", tags="modal")
-        c.tag_bind(bd, "<Button-1>", lambda e: self._close_modal())
-        cw, ch = 340, 318
-        x0, y0 = (W - cw) // 2, (H - ch) // 2
-        c.create_image(x0, y0, image=rr(cw, ch, 14, "#18191d", outline="#2a2b31"), anchor="nw", tags="modal")
-        self.img["banner"] = banner_photo(cw - 2, 96, 14)
-        c.create_image(x0 + 1, y0 + 1, image=self.img["banner"], anchor="nw", tags="modal")
-        self.img["avatar_big"] = avatar_photo(80, "#18191d", ring_w=6)
-        c.create_image(x0 + 18, y0 + 50, image=self.img["avatar_big"], anchor="nw", tags="modal")
-        c.create_text(x0 + 22, y0 + 160, text=CREATOR, fill=TXT, font=(FD, 17, "bold"), anchor="w", tags="modal")
-        c.create_text(x0 + 22, y0 + 184, text=f"Creador de {APP}", fill=TXT2, font=(FT, 9), anchor="w",
-                      tags="modal")
-        c.create_image(x0 + 16, y0 + 204, image=rr(cw - 32, 96, 10, "#1f2025"), anchor="nw", tags="modal")
-        c.create_text(x0 + 30, y0 + 222, text=f"SOBRE {APP.upper()}", fill=TXT3, font=(FT, 8, "bold"), anchor="w",
-                      tags="modal")
-        c.create_text(x0 + 30, y0 + 236, text="Macros AFK para Roblox que solo leen la pantalla y simulan "
-                                              "teclado y ratón. Nada de inyección.", fill=TXT2, font=(FT, 9),
-                      anchor="nw", width=cw - 60, tags="modal")
-        c.create_text(x0 + 30, y0 + 284, text=f"Versión {VERSION}", fill=TXT3, font=(FT, 8), anchor="w",
-                      tags="modal")
-        x = c.create_text(x0 + cw - 20, y0 + 20, text=G_CLOSE, fill="#e9e9ee", font=(FI, 9), tags="modal")
-        self._hoverable((x,), lambda: None, lambda: None, self._close_modal)
-
-    def _close_modal(self):
-        if self.modal:
-            self.c.delete("modal")
-            self.c.itemconfigure(self.search_win, state="normal")
-            self.modal = False
-
-    # ------------------------------------------------------- control
-    def _toggle(self):
-        if self.runner.running:
-            self.runner.stop()
-            core.save_config(self.cfg)  # guarda también las zonas que el macro encontró solo
+    def _open_report(self):
+        p = core.DATA / "informe.txt"
+        if p.exists():
+            os.startfile(str(p))
         else:
-            if self.modal:
-                self._close_modal()
-            if self.wizard_on:
-                return
-            r = core.client_rect(self.sel.window_title)
-            why = self.sel.not_ready((r[2] - r[0], r[3] - r[1]) if r else None)
-            if why:
-                self._restore()
-                self._toast(why, warn=True, secs=6)
-                return
-            # La ventana se minimiza (sin robar el foco) y Roblox pasa delante.
-            self._minimize(7)
-            self.ran = True
-            self.overlay.show()
-            self.runner.start(self.sel)
-            self.t_start = time.perf_counter()
-        self._paint_btn()
+            self.log("Aún no hay informe: se crea al lanzar huevos", WARN)
+
+    def _change_game(self):
+        if self.runner.running:
+            self._toggle()
+        self._save_totals()
+        self.picker()
 
     def _zones(self, key):
         if self.runner.running or self.wizard_on:
             return
-        self._close_modal()
         ZoneWizard(self, key)
 
     def _zones_reset(self, key):
         if self.sel.has_zone(key):
             self.sel.clear_zone(key)
             core.save_config(self.cfg)
-            self._page()
-            self._toast("Zona borrada: vuelve a la posición automática de pantalla completa")
+            self.build()
+            self.log("Zona borrada: vuelve a buscarla sola")
+
+    def _toggle(self):
+        if self.view != "main":
+            return
+        g = self.sel
+        if self.runner.running:
+            self.runner.stop()
+            self._end_segment(time.perf_counter())
+            self._save_totals()
+            self.log("Parado")
+        else:
+            if self.wizard_on:
+                return
+            if not self.docked:
+                self.log("Primero tiene que estar Roblox pegado a afkore", WARN)
+                return
+            core.TARGET.hwnd = self.dock.hwnd
+            self.last_hint = self.last_why = None
+            self.runner.start(g)
+            self.t_start = time.perf_counter()
+            mode = next(t for m, t, _ in g.modes if m == g.cfg["mode"])
+            self.log(f"Iniciado · {mode}", OK)
+        self._paint_btn()
+
+    def _end_segment(self, now):
+        if self.t_start is not None:
+            seg = now - self.t_start
+            self.run_secs += seg
+            tot = self.sel.cfg["totals"]
+            tot["time"] = tot.get("time", 0) + seg
+            self.t_start = None
+
+    def _save_totals(self):
+        if self.sel:
+            core.save_config(self.cfg)
 
     def _update(self):
         if not self.upd_info or self.upd_state:
@@ -737,11 +803,12 @@ class App:
                 self.restart = True
             except Exception as e:  # noqa: BLE001
                 self.upd_state = ""
-                self.toast, self.toast_until = (f"No se pudo actualizar: {e}", True), time.perf_counter() + 6
+                self.log(f"No se pudo actualizar: {e}", WARN)
 
         threading.Thread(target=work, daemon=True).start()
 
     def _restart(self):
+        self._undock()
         core.save_config(self.cfg)
         release_instance()
         subprocess.Popen([sys.executable, str(core.BASE / "Afkore.pyw")], cwd=str(core.BASE))
@@ -752,6 +819,7 @@ class App:
         # Python: así no salta el error "alloc: invalid block" al cerrar.
         self.runner.quit = True
         self.runner.running = False
+        self._undock()
         if save:
             core.save_config(self.cfg)
         self.runner._t.join(1.0)
@@ -771,122 +839,187 @@ class App:
             self.keys[vk] = down
         return True
 
+    # ---------------------------------------------------------- Roblox
+    def _undock(self):
+        if self.runner.running:
+            self.runner.stop()
+        core.TARGET.hwnd = None
+        self.dock.detach()
+        self.docked = False
+        try:
+            dock.set_hole(self.hwnd, 0, 0, None)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _roblox_below(self):
+        if self.view == "main" and self.docked:
+            self.dock.below(self.hwnd)
+
+    def _fix_fullscreen(self, force=False):
+        """Roblox en pantalla completa no se puede pegar: F11 lo pasa a ventana."""
+        if self.dock_state != "fullscreen" or not self.dock.hwnd:
+            return
+        if not force and (time.perf_counter() - self.f11_t < 4 or core.user_busy()):
+            return
+        self.f11_t = time.perf_counter()
+        if core.force_foreground(self.dock.hwnd):
+            time.sleep(0.05)
+            core.tap_key(0x57)  # F11
+            self.log("Quitando la pantalla completa de Roblox (F11)")
+
+    def _dock_tick(self, now):
+        if self.view != "main" or self.wizard_on or user32.IsIconic(self.hwnd):
+            return
+        if self.min_roblox:  # afkore vuelve de minimizada: Roblox también
+            self.min_roblox = False
+            if self.dock.hwnd and user32.IsIconic(self.dock.hwnd):
+                user32.ShowWindow(self.dock.hwnd, 4)
+        if now - self.dock_t < (0.3 if self.docked else 0.6):
+            return
+        self.dock_t = now
+        hx, hy = self.L["hole"][:2]
+        tx, ty = self.root.winfo_x() + hx, self.root.winfo_y() + hy
+        if self.docked and self.dock.ok() and self.dock.target[:2] == (tx, ty):
+            return
+        res = self.dock.attach(tx, ty, RW, RH)
+        was = self.docked
+        if res == "ok":
+            self.docked, self.dock_fail = True, 0
+            core.TARGET.hwnd = self.dock.hwnd
+            if not was:
+                dock.set_hole(self.hwnd, self.L["W"], self.L["H"], self.L["hole"])
+                self.dock.below(self.hwnd)
+                self.log("Roblox pegado a afkore", OK)
+                self._paint_btn()
+            self.dock_state = "docked"
+            return
+        if was:
+            self.docked = False
+            core.TARGET.hwnd = None
+            dock.set_hole(self.hwnd, self.L["W"], self.L["H"], None)
+            self._paint_btn()
+        if res == "none":
+            if self.dock_state != "search":
+                self.log("Roblox se ha cerrado", WARN)
+            self.dock_state = "search"
+        elif res == "fullscreen":
+            if self.dock_state != "fullscreen":
+                self.dock_state = "fullscreen"
+                self.log("Roblox está en pantalla completa", WARN)
+            self._fix_fullscreen()
+        else:
+            self.dock_fail += 1
+            self.dock_state = "wait"
+
+    # ------------------------------------------------------------ tick
     def tick(self):
         if not self._keys():
             return
-        now = time.perf_counter()
-        c, g, run = self.c, self.sel, self.runner.running
         if self.restart:
             self._restart()
             return
-        hidden = bool(user32.IsIconic(self.hwnd))
-        if hidden and (run or self.ran):
-            # Ventana minimizada: solo la pastilla, a menor ritmo, para no quitarle tiempo al macro.
-            # Al parar (F6) no se abre nada encima de Roblox: la pastilla dice "Parado".
-            self._tick_hidden(now, run)
-            self.was_running = run
-            self.root.after(80, self.tick)
-            return
-        if self.ran:  # el usuario volvió a abrir la ventana
-            self.ran = False
-            self.overlay.hide()
-            self._paint_btn()
-        if self.fade < 1:
-            self.fade = min(1.0, self.fade + 0.1)
-            self.root.attributes("-alpha", self.fade)
+        now = time.perf_counter()
+        if self.view == "main":
+            self._dock_tick(now)
+            self._tick_main(now)
+        delay = 33 if self.view == "main" and not user32.IsIconic(self.hwnd) else 120
+        self.root.after(delay, self.tick)
+
+    def _tick_main(self, now):
+        c, g, run = self.c, self.sel, self.runner.running
         if run != self.was_running:
             self._paint_btn()
+            if not run and self.t_start is not None:  # se paró solo (error)
+                self._end_segment(now)
         self.was_running = run
-        if now - self.rb_check > 1.0:
-            self.rb_check = now
-            r = core.client_rect(g.window_title)
-            self.rb_size = (r[2] - r[0], r[3] - r[1]) if r else None
+
+        # Hueco: qué pasa con Roblox
+        if self.docked:
+            t1 = t2 = ""
+        elif self.dock_state == "fullscreen":
+            t1, t2 = "Roblox está en pantalla completa", "Pulsa F11 en Roblox o haz clic aquí y lo hago yo."
+        elif self.dock_state == "wait" and self.dock_fail > 8:
+            t1, t2 = "Roblox no se deja colocar", "Ciérralo y vuelve a abrirlo."
+        else:
+            t1, t2 = "Abre Roblox", f"Entra en {g.name} y se pegará aquí solo."
+        c.itemconfigure(self.ph_t1, text=t1)
+        c.itemconfigure(self.ph_t2, text=t2)
+
+        # Actualización
         if self.upd_state:
             c.itemconfigure(self.upd_t, text=self.upd_state, fill=ACC_HI)
         elif self.upd_info:
-            c.itemconfigure(self.upd_t, text=f"Nueva versión {self.upd_info.get('version')} · Actualizar",
-                            fill=ACC_HI)
+            c.itemconfigure(self.upd_t, text="Actualizar", fill=ACC_HI)
+            if not getattr(self, "upd_logged", False):
+                self.upd_logged = True
+                self.log(f"Hay versión nueva ({self.upd_info.get('version')}): pulsa Actualizar arriba", ACC_HI)
 
+        # Avisos del juego
         for kind, data in g.pop_events():
             if kind == "toast":
-                self._toast(data, warn=True, secs=5)
-            elif kind == "pulse":
-                self.flash[data] = now
-            elif kind == "alert" and self.cfg["sound"]:
-                ctypes.windll.user32.MessageBeep(0x30)
-
-        paused = run and self.runner.paused
-        if not run:
-            phase = "Listo" if not sum(g.stats.values()) else "En pausa"
-            col = TXT3
-        elif paused:
-            phase, col = "Roblox no está delante", WARN
-        else:
-            phase = g.PHASES.get(g.phase, "Trabajando")
-            col = WARN if g.warn else OK
-        self.pulse = (self.pulse + 0.02) % 1.0 if run else 0.0
-        p = abs(self.pulse * 2 - 1)
-
-        c.itemconfigure(self.chip_dot, fill=mix(col, CARD, p * 0.5) if run else TXT3)
-        c.itemconfigure(self.chip_txt, text="En marcha" if run else ("En pausa" if sum(g.stats.values()) else "Listo"))
-        c.itemconfigure(self.st_phase, text=phase, fill=col if run else TXT)
-        if now < self.toast_until:
-            text, warn = self.toast
-            c.itemconfigure(self.st_hint, text=text, fill=WARN if warn else ACC_HI)
-        else:
-            hint = g.hint if run else ("Pulsa Iniciar o F6 con Roblox abierto" if g.phase == "idle" else g.hint)
-            missing = [n for k, n in (("throw", "THROW"), ("bar", "Barra")) if not g.has_zone(k)]
-            if not run and g.cfg["mode"] == "egg" and self.rb_size and missing \
-                    and (abs(self.rb_size[0] - 1920) > 40 or abs(self.rb_size[1] - 1080) > 40):
-                hint = f"Roblox en ventana: configura la zona {' y '.join(missing)} (arriba a la derecha)"
-            c.itemconfigure(self.st_hint, text=hint, fill=WARN if (run and g.warn) else TXT2)
-        react = core.avg(g.react)
-        c.itemconfigure(self.st_meta, text=f"{self.runner.fps:.0f} fps · {react:.0f} ms" if run else "")
-        for it in c.find_withtag("rundot_" + g.id):
-            c.itemconfigure(it, state="normal" if run else "hidden")
-
-        vals = dict(g.stats)
-        vals["react"] = f"{react:.0f} ms" if react else "—"
-        vals["fps"] = f"{self.runner.fps:.0f} fps" if run else "—"
-        el = (now - self.t_start) if run and hasattr(self, "t_start") else 0
-        vals["time"] = f"{int(el // 60)}:{int(el % 60):02d}" if el else "—"
-        for k, it in self.stat_items.items():
-            v = vals.get(k, 0)
-            age = now - self.flash.get(k, -9)
-            c.itemconfigure(it, text=f"{v:,}".replace(",", ".") if isinstance(v, int) else v,
-                            fill=mix(ACC_HI, TXT, age / 0.7) if age < 0.7 else TXT)
-
-        self.root.after(16, self.tick)
-
-    def _tick_hidden(self, now, run):
-        g = self.sel
-        for kind, data in g.pop_events():
-            if kind == "toast":
-                self.pill_msg = (data, now + 6)
-                self._toast(data, warn=True, secs=6)
-            elif kind == "pulse":
-                self.flash[data] = now
+                self.log(data, WARN)
             elif kind == "alert" and self.cfg["sound"]:
                 user32.MessageBeep(0x30)
-        if run and not self.was_running:
-            self._paint_btn()
-        self.pulse = (self.pulse + 0.1) % 1.0 if run else 0.0
-        p = abs(self.pulse * 2 - 1)
-        mode = next(t for m, t, _ in g.modes if m == g.cfg["mode"])
-        if now < self.pill_msg[1]:
-            self.overlay.update(self.pill_msg[0], WARN, p, "F6 parar" if run else "F6 seguir", WARN)
+
+        # Estado
+        paused = run and self.runner.paused
+        if not self.docked and not run:
+            phase, col, hint = "Esperando a Roblox", TXT3, "Cuando Roblox esté pegado, pulsa Iniciar o F6."
         elif not run:
-            self.overlay.update(f"{APP} · Parado", TXT3, 0, "F6 seguir · F8 cerrar", TXT2)
-        elif self.runner.paused:
-            self.overlay.update(f"{APP} · {self.runner.why or 'En pausa'}", WARN, p)
+            phase, col, hint = "Listo", TXT2, "Pulsa Iniciar o F6. Puedes seguir usando el PC."
+        elif paused:
+            phase, col, hint = "En pausa", WARN, self.runner.why
         else:
-            col = WARN if g.warn else OK
-            self.overlay.update(f"{APP} · {mode} · {g.PHASES.get(g.phase, 'Trabajando')}", col, p)
-        self.overlay.show()
+            phase, col, hint = g.PHASES.get(g.phase, "Trabajando"), (WARN if g.warn else OK), g.hint
+        if run and not paused and hint != self.last_hint:
+            self.last_hint = hint
+            self.log(hint, WARN if g.warn else (OK if "PERFECT" in hint else TXT2))
+        why = self.runner.why if paused else None
+        if why != self.last_why:
+            self.last_why = why
+            if why:
+                self.log(why, WARN)
+        self.pulse = (self.pulse + 0.04) % 1.0 if run else 0.0
+        p = abs(self.pulse * 2 - 1)
+        c.itemconfigure(self.st_dot, fill=mix(col, PANEL, p * 0.6) if run else col)
+        c.itemconfigure(self.st_phase, text=phase, fill=col if run else TXT)
+        c.itemconfigure(self.st_hint, text=hint)
+        react = core.avg(g.react)
+        c.itemconfigure(self.st_meta, text=f"{self.runner.fps:.0f} fps · {react:.0f} ms" if run else "")
+
+        # Estadísticas (el total se guarda en la configuración)
+        tot = g.cfg["totals"]
+        for k, v in g.stats.items():
+            seen = self.stat_seen.get(k, 0)
+            if v > seen:
+                tot[k] = tot.get(k, 0) + v - seen
+            self.stat_seen[k] = v
+        seg = (now - self.t_start) if self.t_start else 0
+        secs = self.run_secs + seg
+        if run and now - self.save_t > 30:
+            self.save_t = now
+            core.save_config(self.cfg)
+        for k, (a, b) in self.stat_items.items():
+            if k == "time":
+                tsecs = tot.get("time", 0) + seg
+                c.itemconfigure(a, text=fmt_time(secs))
+                c.itemconfigure(b, text=fmt_time(tsecs))
+            else:
+                c.itemconfigure(a, text=fmt_n(g.stats.get(k, 0)))
+                c.itemconfigure(b, text=fmt_n(tot.get(k, 0)))
+
+
+def fmt_n(v):
+    return f"{v:,}".replace(",", ".")
+
+
+def fmt_time(s):
+    s = int(s)
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
 
 
 def selftest():
-    """afkore.exe --selftest: comprueba captura y recursos (escribe selftest.txt)."""
+    """--selftest: comprueba captura y recursos (escribe selftest.txt)."""
     lines = []
     try:
         import dxcam

@@ -313,13 +313,13 @@ class Bar:
 # ================================================================= juego
 class EggSpace:
     id = "egg_space"
-    name = "Tira un huevo al espacio"
+    name = "Throw An Egg Into Space"
     platform = "Roblox"
     window_title = "Roblox"
     logo = "egg_logo.png"
     modes = [
-        ("egg", "Auto Huevo", "Tira, clava la barra en la cima y coge los x2 LUCK"),
-        ("train", "Auto Entreno", "Pulsa cada x2 mientras entrenas con las pesas"),
+        ("egg", "Auto Huevo", "Lanza, saca PERFECT y pilla los x2"),
+        ("train", "Auto Entreno", "Pulsa los x2 morados al entrenar"),
     ]
     defaults = {"mode": "egg", "bar_offset_ms": 0, "click_hold_ms": 10, "throw_threshold": 0.82, "lag_ms": 20.0,
                 "zones": None}
@@ -547,6 +547,7 @@ class EggSpace:
         return False
 
     def _s_wait_bar(self, f, now):
+        core.hold(0.8)  # Roblox delante hasta lanzar
         if self.bar.present(f):
             self._seen += 1
             if self._seen >= 2:
@@ -563,6 +564,7 @@ class EggSpace:
             self._set("button", "La barra no salió, reintentando", warn=True)
 
     def _s_bar(self, f, now):
+        core.hold(0.8)
         b = self.bar
         last = getattr(self, "_last_now", None)
         if last is not None and 0 < now - last < 0.1:
