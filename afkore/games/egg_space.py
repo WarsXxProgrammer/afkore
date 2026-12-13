@@ -2,7 +2,7 @@
 
 Auto Huevo: THROW visible -> E -> clic en la cima de la barra -> clic en los
 "x2 LUCK" del vuelo -> saltar la animación de huevos -> repetir.
-Auto Entreno: clic en el círculo morado "x2" mientras entrenas.
+Auto Entreno: clic en el círculo morado "x2" mientras entrenas (aunque esté medio tapado).
 
 Medidas tomadas en 1920x1080 y escaladas a otras resoluciones.
 """
@@ -98,35 +98,80 @@ def find_luck_popup(f, scale=None):
     return None if best is None else best[:2]
 
 
+_N_ANG = 32
+_ANG = np.linspace(0, 2 * np.pi, _N_ANG, endpoint=False)
+_COS, _SIN = np.cos(_ANG), np.sin(_ANG)
+
+
 def find_train_popup(f, scale=None):
-    """Círculo morado "x2" con aro dorado. Ignora Shop (izquierda) y el anuncio (derecha)."""
+    """Botón "x2" del entreno: disco morado con mano blanca y aro dorado.
+
+    Se reconoce por su forma y no por el sitio: desde cada posible centro se
+    lanzan 32 rayos y se mide a qué distancia aparece el aro dorado. Si en la
+    mayoría de rayos sale a la misma distancia y por dentro es morado, es el
+    botón. Así da igual que salga junto al Shop, encima de pesas moradas o
+    medio tapado por textos (los rayos tapados simplemente no cuentan).
+    -> (x, y) donde hacer clic | None
+    """
     H, W = f.shape[:2]
-    sx = sy = scale if scale else min(W / REF_W, H / REF_H)
-    DS = max(1, min(4, round(4 * sx)))  # en ventanas pequeñas se mira con más detalle
-    small = f[::DS, ::DS]
-    h, s, v = hsv(small)
-    purple = (h > 272) & (h < 305) & (s > 0.55) & (v > 0.8)
-    best = None
-    for y0, x0, y1, x1, n in blobs(purple):
-        w, hh = (x1 - x0) * DS, (y1 - y0) * DS
-        if w < 90 * sx or hh < 90 * sy or not (0.7 < w / hh < 1.4):
-            continue
-        reg = purple[y0:y1, x0:x1]
-        if reg.mean() < 0.35:
-            continue
-        # Centro del recuadro (la mano blanca desplaza el centroide).
-        cx, cy = (x0 + x1) / 2 * DS, (y0 + y1) / 2 * DS
-        if cx < 0.22 * W or cx > 0.8 * W:
-            continue
-        # Tiene que ser redondo: esquinas del recuadro vacías (el botón Shop es cuadrado).
-        rh, rw = reg.shape
-        k = max(1, int(min(rh, rw) * 0.18))
-        corners = np.concatenate([reg[:k, :k].ravel(), reg[:k, -k:].ravel(), reg[-k:, :k].ravel(), reg[-k:, -k:].ravel()])
-        if corners.mean() > 0.2:
-            continue
-        if best is None or n > best[2]:
-            best = (int(cx), int(cy), n)
-    return None if best is None else best[:2]
+    DS = max(1, int(round(H / 270)))       # se trabaja a ~270 px de alto
+    g = f[::DS, ::DS, :3]
+    h, s, v = hsv(g)
+    gh, gw = h.shape
+    pur = (h > 265) & (h < 310) & (s > 0.4) & (v > 0.6)
+    white = (v > 0.8) & (s < 0.2)
+    gold = (h > 20) & (h < 65) & (s > 0.4) & (v > 0.45)
+    r_lo, r_hi = 0.055 * gh, 0.18 * gh      # radio del aro (en 540 px de alto mide ~60)
+    T = int(r_hi) + 2
+    # Posibles centros: sitios rodeados de morado o blanco (el disco con la mano).
+    a = max(2, int(0.015 * gh))
+    ii = np.pad((pur | white).astype(np.int32).cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+    ys, xs = np.mgrid[a:gh - a:2, a:gw - a:2]
+    ys, xs = ys.ravel(), xs.ravel()
+    dens = (ii[ys + a + 1, xs + a + 1] - ii[ys - a, xs + a + 1]
+            - ii[ys + a + 1, xs - a] + ii[ys - a, xs - a]) / float((2 * a + 1) ** 2)
+    k = dens > 0.6
+    if not k.any():
+        return None
+    ys, xs = ys[k], xs[k]
+    if len(ys) > 2500:
+        sel = np.linspace(0, len(ys) - 1, 2500).astype(int)
+        ys, xs = ys[sel], xs[sel]
+    t = np.arange(1, T)
+    py = np.clip(ys[:, None, None] + np.rint(_SIN[None, :, None] * t).astype(int), 0, gh - 1)
+    px = np.clip(xs[:, None, None] + np.rint(_COS[None, :, None] * t).astype(int), 0, gw - 1)
+    gr = gold[py, px]                                       # (centro, rayo, paso)
+    has = gr.any(2)
+    d = np.where(has, gr.argmax(2) + 1, 0).astype(np.float32)
+    cnt = has.sum(1)
+    R = np.zeros(len(ys), np.float32)
+    m = cnt > 0
+    if m.any():
+        dd = np.where(has[m], d[m], np.inf)
+        dd.sort(axis=1)
+        R[m] = dd[np.arange(int(m.sum())), (cnt[m] - 1) // 2]   # mediana de los rayos con dorado
+    ok = has & (np.abs(d - R[:, None]) <= np.maximum(1.5, 0.1 * R[:, None]))
+    cons = ok.mean(1)
+    # Por dentro del aro, morado (la mano blanca y lo que tape no cuentan en contra del todo).
+    inside = (t > 0.2 * R[:, None, None]) & (t < 0.85 * R[:, None, None]) & ok[:, :, None]
+    fill = (pur[py, px] & inside).sum((1, 2)) / np.maximum(1, inside.sum((1, 2)))
+    good = (R >= r_lo) & (R <= r_hi) & (cons >= 0.52) & (fill >= 0.45)
+    if not good.any():
+        return None
+    score = np.where(good, cons + 0.5 * fill, 0)
+    i = int(np.argmax(score))
+    cy, cx, r = int(ys[i]), int(xs[i]), float(R[i])
+    # Clic en el centro; si algo lo tapa, en la parte del disco que se ve.
+    rv = max(2, int(r * 0.7))
+    if cy - rv >= 0 and cx - rv >= 0 and cy + rv < gh and cx + rv < gw:
+        sub = (pur | white)[cy - rv:cy + rv + 1, cx - rv:cx + rv + 1]
+        c = max(1, rv // 5)
+        if sub[rv - c:rv + c + 1, rv - c:rv + c + 1].mean() < 0.5:
+            yy, xx = np.mgrid[-rv:rv + 1, -rv:rv + 1]
+            vis = sub & (yy * yy + xx * xx <= rv * rv)
+            if vis.sum() > 4:
+                cy, cx = cy + int(yy[vis].mean()), cx + int(xx[vis].mean())
+    return int(cx * DS + DS // 2), int(cy * DS + DS // 2)
 
 
 def flight_line(f):
@@ -491,7 +536,8 @@ class EggSpace:
         if pos is None:
             return False
         last = getattr(self, "_last_pop", None)
-        if last and now - last[2] < 0.45 and abs(pos[0] - last[0]) < 90 and abs(pos[1] - last[1]) < 90:
+        near = 0.15 * f.shape[0]
+        if last and now - last[2] < 0.45 and abs(pos[0] - last[0]) < near and abs(pos[1] - last[1]) < near:
             return False
         self._click_at(pos[0], pos[1], now)
         self._last_pop = (pos[0], pos[1], time.perf_counter())
@@ -501,6 +547,8 @@ class EggSpace:
 
     # ------------------------------------------------------------ paso
     def step(self, f, now):
+        if self.phase == "idle":  # se acaba de parar: este fotograma ya no cuenta
+            return
         self._geom(f)
         if self.cfg["mode"] == "train":
             self._popup(find_train_popup, f, now)

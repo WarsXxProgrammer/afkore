@@ -1,4 +1,1 @@
-{
-  "version": "1.12",
-  "notes": "El modo pequeño recuerda dónde lo dejas. Si afkore falla, queda apuntado en errores.txt (en la carpeta de afkore)."
-}
+{"version": "1.13", "notes": "Auto Entreno pilla los x2 aunque salgan junto al Shop, encima de pesas moradas o medio tapados, y hace clic justo en el centro. Arreglado un fallo al parar el macro."}

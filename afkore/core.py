@@ -442,6 +442,7 @@ class Runner:
 
     def start(self, game):
         self.game = game
+        self.gen = getattr(self, "gen", 0) + 1  # cada arranque es una "vuelta" nueva
         game.reset_run()
         self.running = True
         acquire(force=True)
@@ -503,9 +504,14 @@ class Runner:
             if now - t_fps >= 0.5:
                 self.fps, frames, t_fps = frames / (now - t_fps), 0, now
             ORIGIN[0], ORIGIN[1] = self.rect[0], self.rect[1]
+            gen = getattr(self, "gen", 0)
+            if not self.running:  # lo han parado mientras se capturaba
+                continue
             try:
                 self.game.step(f, now)
             except Exception as e:  # noqa: BLE001
+                if not self.running or gen != getattr(self, "gen", 0):
+                    continue  # fallo de una vuelta ya parada: no tocar la nueva
                 import traceback
                 ON_ERROR[0]("macro", traceback.format_exc())
                 self.game.toast(f"Error: {e}")
