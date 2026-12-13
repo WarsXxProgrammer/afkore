@@ -619,11 +619,33 @@ class EggSpace:
             self._set("flight", "No encontré la cima, lanzado igualmente", warn=True)
             self._flying, self._line_t, self._check = False, now, None
 
+    # Si salen GREAT seguidos, se prueban adelantos distintos hasta que sale PERFECT
+    # y ese valor se queda fijo. Funciona en cualquier PC aunque no se pueda medir el retraso.
+    SWEEP = (15, -10, 30, -20, 45, 60, 80, 100, -30)
+
+    def _result(self, perfect):
+        c = self.cfg
+        if perfect:
+            c["miss"] = 0
+            if c.get("sweep") is not None:
+                c["sweep"], c["lag_locked"] = None, True
+            return
+        c["miss"] = c.get("miss", 0) + 1
+        if c["miss"] < 2:
+            return
+        if c.get("sweep") is None:
+            c["sweep"], c["sweep_base"], c["lag_locked"] = 0, c["lag_ms"], True
+        else:
+            c["sweep"] += 1
+        off = self.SWEEP[c["sweep"] % len(self.SWEEP)]
+        c["lag_ms"] = round(max(5.0, min(150.0, c["sweep_base"] + off)), 1)
+        self.hint = f"No salió PERFECT: probando otro ajuste ({c['lag_ms']:.0f} ms)"
+
     def _learn_lag(self):
         """Retraso real clic -> Roblox: cuando el marcador se queda quieto tras el clic."""
         post, tc = getattr(self, "_post", []), getattr(self, "_click_t", None)
         self._post = []
-        if tc is None or len(post) < 4:
+        if tc is None or len(post) < 4 or self.cfg.get("lag_locked"):
             return
         for i, (t, y) in enumerate(post):
             nxt = [(tt, yy) for tt, yy in post[i + 1:] if tt - t < 0.08]
@@ -658,9 +680,11 @@ class EggSpace:
                     self.emit("pulse", "frame")
                 self._check = None
                 self.hint = ("¡FRAME PERFECT!" if fp else "¡PERFECT!") + " En vuelo · cazando x2 LUCK"
+                self._result(True)
             elif now - chk > 0.7:
                 self._check = None
                 self.hint = "En vuelo · cazando x2 LUCK"
+                self._result(False)
         if flight_line(f):
             self._flying, self._line_t = True, now
             self._popup(find_luck_popup, f, now)

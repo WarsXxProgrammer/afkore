@@ -335,6 +335,7 @@ class App:
         self.restart = False
         self.rb_check, self.rb_size = 0.0, None
         threading.Thread(target=lambda: setattr(self, "upd_info", update.check()), daemon=True).start()
+        threading.Thread(target=ensure_shortcuts, args=(self.cfg,), daemon=True).start()
 
         self._chrome()
         self._sidebar()
@@ -907,6 +908,36 @@ def selftest():
             lines.append(f"{g.id}: ERROR {e!r}")
     (core.DATA / "selftest.txt").write_text("\n".join(lines), encoding="utf-8")
     sys.exit(0)
+
+
+def ensure_shortcuts(cfg):
+    """Accesos directos para encontrar afkore al buscarla en Windows (menú Inicio) y en el escritorio.
+    Se rehacen si la carpeta de la app cambia de sitio. El del escritorio solo se crea una vez."""
+    from pathlib import Path
+    exe = Path(sys.executable)
+    if exe.with_name("pythonw.exe").exists():
+        exe = exe.with_name("pythonw.exe")
+    script = str(core.BASE / "Afkore.pyw")
+    start = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "afkore.lnk"
+    desk = not cfg.get("desktop_lnk")
+    if start.exists() and cfg.get("lnk_for") == script and not desk:
+        return
+    env = dict(os.environ, AFK_T=str(exe), AFK_A=f'"{script}"', AFK_W=str(core.BASE),
+               AFK_I=str(core.ASSETS / "afkore.ico"), AFK_D="1" if desk else "")
+    ps = ("$ws=New-Object -ComObject WScript.Shell;"
+          "function mk($p){$s=$ws.CreateShortcut($p);$s.TargetPath=$env:AFK_T;$s.Arguments=$env:AFK_A;"
+          "$s.WorkingDirectory=$env:AFK_W;$s.IconLocation=$env:AFK_I;$s.Description='afkore';$s.Save()};"
+          "mk ([Environment]::GetFolderPath('Programs')+'\\afkore.lnk');"
+          "if($env:AFK_D){mk ([Environment]::GetFolderPath('Desktop')+'\\afkore.lnk')}")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], env=env,
+                           capture_output=True, timeout=30, creationflags=0x08000000)
+        if r.returncode == 0:
+            cfg["lnk_for"] = script
+            cfg["desktop_lnk"] = True
+            core.save_config(cfg)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 _k32 = ctypes.WinDLL("kernel32", use_last_error=True)

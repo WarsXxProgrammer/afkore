@@ -1,4 +1,4 @@
 {
-  "version": "1.4",
-  "notes": "Las actualizaciones funcionan aunque Windows no tenga el certificado de GitHub."
+  "version": "1.5",
+  "notes": "Si sale GREAT, la barra se reajusta sola hasta sacar PERFECT. Acceso directo en Inicio y escritorio."
 }
