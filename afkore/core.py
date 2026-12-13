@@ -141,8 +141,20 @@ user32.GetForegroundWindow.restype = wintypes.HWND
 user32.FindWindowW.restype = wintypes.HWND
 
 
+class _GUITHREADINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hwndActive", wintypes.HWND),
+                ("hwndFocus", wintypes.HWND), ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
+                ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND),
+                ("rcCaret", wintypes.RECT)]
+
+
+user32.SetFocus.argtypes = [wintypes.HWND]
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.c_void_p]
+
+
 class _Target:
     hwnd = None       # ventana de Roblox a la que va la entrada
+    top = None        # ventana de afkore cuando Roblox va dentro de ella
     lease = 0.0       # hasta cuándo seguimos necesitando Roblox delante
     prev = None       # ventana que tenías delante antes de que afkore la cambiara
     cursor = None     # dónde tenías el ratón
@@ -187,21 +199,55 @@ def force_foreground(hwnd):
     return user32.GetForegroundWindow() == hwnd
 
 
+def roblox_focused():
+    """True si el teclado y el ratón van ahora mismo a Roblox."""
+    h = TARGET.hwnd
+    if not h:
+        return True
+    top = TARGET.top or h
+    if user32.GetForegroundWindow() != top:
+        return False
+    if not TARGET.top:
+        return True
+    gti = _GUITHREADINFO(cbSize=ctypes.sizeof(_GUITHREADINFO))
+    if not user32.GetGUIThreadInfo(user32.GetWindowThreadProcessId(h, None), ctypes.byref(gti)):
+        return False
+    f = gti.hwndFocus
+    return bool(f) and (f == h or bool(user32.IsChild(h, f)))
+
+
+def focus_roblox():
+    """afkore delante y el teclado para Roblox (que va dentro de afkore)."""
+    h, top = TARGET.hwnd, TARGET.top
+    force_foreground(top or h)
+    if top and h:
+        k32 = ctypes.windll.kernel32
+        me, other = k32.GetCurrentThreadId(), user32.GetWindowThreadProcessId(h, None)
+        att = other != me and user32.AttachThreadInput(me, other, True)
+        user32.SetFocus(h)
+        if att:
+            user32.AttachThreadInput(me, other, False)
+    return roblox_focused()
+
+
 def acquire(force=False, hold=1.2):
     """Roblox delante antes de pulsar. False si no se puede (por ejemplo, estás usando el ratón)."""
     h = TARGET.hwnd
     if not h:
         return True
-    if user32.GetForegroundWindow() != h:
+    if not roblox_focused():
         if not force and user_busy():
             return False
         if TARGET.prev is None:
             pt = wintypes.POINT()
             user32.GetCursorPos(ctypes.byref(pt))
-            TARGET.prev, TARGET.cursor = user32.GetForegroundWindow(), (pt.x, pt.y)
-        force_foreground(h)
+            fg = user32.GetForegroundWindow()
+            # Si estabas en afkore no hay nada que devolver: Roblox va dentro.
+            TARGET.prev = None if fg == TARGET.top else fg
+            TARGET.cursor = (pt.x, pt.y) if TARGET.prev else None
+        focus_roblox()
         time.sleep(0.03)
-        if user32.GetForegroundWindow() != h:
+        if not roblox_focused():
             return False
         TARGET.stolen_at = _tick()
     TARGET.lease = max(TARGET.lease, time.perf_counter() + hold)
@@ -221,7 +267,7 @@ def give_back(now=None, force=False):
         return
     prev, cur = TARGET.prev, TARGET.cursor
     TARGET.prev = TARGET.cursor = None
-    if user32.GetForegroundWindow() != TARGET.hwnd:
+    if not roblox_focused():
         return  # ya cambiaste tú de ventana
     lii = _LASTINPUTINFO(ctypes.sizeof(_LASTINPUTINFO), 0)
     user32.GetLastInputInfo(ctypes.byref(lii))
@@ -363,7 +409,7 @@ class Runner:
                 self.paused, self.why = True, "Roblox está cerrado o minimizado"
                 time.sleep(0.05)
                 continue
-            if TARGET.hwnd and user32.GetForegroundWindow() != TARGET.hwnd and user_busy():
+            if TARGET.hwnd and not roblox_focused() and user_busy():
                 self.paused, self.why = True, "Esperando a que sueltes el ratón"
                 time.sleep(0.02)
                 continue

@@ -1,4 +1,4 @@
 {
-  "version": "1.7",
-  "notes": "Nueva interfaz: eliges el juego y Roblox se pega dentro de afkore. Funciona en cualquier pantalla y aunque uses otra ventana."
+  "version": "1.8",
+  "notes": "Roblox va dentro de afkore: es una sola ventana. Se mueve con ella al instante y la X cierra las dos."
 }
