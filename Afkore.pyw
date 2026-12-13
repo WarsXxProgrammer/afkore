@@ -340,25 +340,42 @@ class App:
         self._drag_pos = (x, y)
         self._move_to(x, y)
 
+    def _small(self):
+        return self.view == "main" and self.docked and self.cfg["compact"]
+
+    def _fit(self, x, y, L, small):
+        """Posición que cabe en la pantalla. En modo pequeño solo cuenta Roblox (lo que se ve),
+        así se puede llevar a cualquier sitio; con la interfaz, que quepa entera."""
+        hx0, hy0, hx1, hy1 = L["hole"]
+        if small:
+            _, work = dock.monitor(x + (hx0 + hx1) // 2, y + (hy0 + hy1) // 2)
+            return (max(work[0] - hx0, min(x, work[2] - hx1)),
+                    max(work[1] - hy0, min(y, work[3] - hy1)), work)
+        _, work = dock.monitor(x + L["W"] // 2, y + 20)
+        return max(work[0], min(x, work[2] - L["W"])), max(work[1], min(y, work[3] - L["H"])), work
+
     def _drag_end(self, e):
         if self.view != "main":
             return
         x, y = self._drag_pos or self._pos()
         self._drag_pos = None
-        L = self.L
-        _, work = dock.monitor(x + L["W"] // 2, y + 20)
+        small = self._small()
+        _, _, work = self._fit(x, y, self.L, small)
         kind = pick_layout(work)
+        L = layout(kind) if kind != self.kind else self.L
+        if kind != self.kind and small:
+            # Otra pantalla en modo pequeño: Roblox se queda donde lo sueltas y la interfaz
+            # (escondida) se recoloca alrededor según la nueva forma.
+            ox, oy = self.L["hole"][0] - L["hole"][0], self.L["hole"][1] - L["hole"][1]
+            x, y = x + ox, y + oy
         if kind != self.kind:
-            self.kind = kind
-            self.L = L = layout(kind)
-        # Que quepa entera en la pantalla en la que la sueltas (Roblox no puede quedar partido).
-        cx = max(work[0], min(x, work[2] - L["W"]))
-        cy = max(work[1], min(y, work[3] - L["H"]))
+            self.kind, self.L = kind, L
+        cx, cy, _ = self._fit(x, y, L, small)
         self.cfg["window"] = {"x": cx, "y": cy}
         core.save_config(self.cfg)
         if kind != getattr(self, "_built_kind", None):
             self.build(cx, cy)
-        elif (cx, cy) != (x, y):
+        elif (cx, cy) != self._pos():
             self._move_to(cx, cy)
 
     def _hoverable(self, items, on_enter, on_leave, on_click, right=None):
@@ -923,6 +940,13 @@ class App:
         if not self.docked:
             return
         self.cfg["compact"] = not self.cfg["compact"]
+        if not self.cfg["compact"]:
+            # Al volver a mostrarla, que la interfaz quepa entera en la pantalla.
+            x, y = self._pos()
+            cx, cy, _ = self._fit(x, y, self.L, False)
+            if (cx, cy) != (x, y):
+                self._move_to(cx, cy)
+                self.cfg["window"] = {"x": cx, "y": cy}
         core.save_config(self.cfg)
         self._placeholder()
 

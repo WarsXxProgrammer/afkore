@@ -1,4 +1,4 @@
 {
-  "version": "1.10",
-  "notes": "Botón de afkore dentro del juego (arriba a la izquierda): un clic esconde toda la interfaz y otro la devuelve. Sigue leyendo el juego aunque Roblox esté tapado."
+  "version": "1.11",
+  "notes": "Con la interfaz escondida ya se puede mover Roblox a cualquier sitio arrastrando el botón de afkore."
 }
