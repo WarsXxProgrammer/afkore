@@ -1,4 +1,4 @@
 {
-  "version": "1.3",
-  "notes": "Barra más precisa en pantallas de 60 Hz y PCs más lentos."
+  "version": "1.4",
+  "notes": "Las actualizaciones funcionan aunque Windows no tenga el certificado de GitHub."
 }

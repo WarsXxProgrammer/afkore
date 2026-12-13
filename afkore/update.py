@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
+import subprocess
 import tempfile
 import urllib.request
 import zipfile
@@ -30,10 +32,27 @@ def _vt(v):
     return tuple(int(x) for x in str(v).split(".") if x.isdigit())
 
 
+def _curl(url, limit, timeout):
+    """Descarga con el curl.exe de Windows (usa los certificados de Windows y, si falta
+    alguno, Windows lo consigue solo; el Python de la app no puede hacerlo)."""
+    exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "curl.exe"
+    if not exe.exists():
+        return None
+    r = subprocess.run([str(exe), "-sSfL", "--max-time", str(timeout), "--max-filesize", str(limit),
+                        "-H", "User-Agent: afkore-updater", url],
+                       capture_output=True, creationflags=0x08000000)  # sin ventana
+    return r.stdout if r.returncode == 0 else None
+
+
 def _get(url, limit, timeout):
-    req = urllib.request.Request(url, headers={"User-Agent": "afkore-updater", "Cache-Control": "no-cache"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        data = r.read(limit + 1)
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "afkore-updater", "Cache-Control": "no-cache"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = r.read(limit + 1)
+    except Exception:
+        data = _curl(url, limit, timeout)
+        if data is None:
+            raise
     if len(data) > limit:
         raise ValueError("descarga demasiado grande")
     return data
