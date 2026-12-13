@@ -54,7 +54,7 @@ MINI = (12, 64, 46, 98)  # botón de afkore dentro del juego (arriba a la izquie
 SIDE_W, BOTTOM_H, TALL_PANEL_H = 300, 150, 200
 PW = 420
 
-DEFAULTS = {"window": None, "sound": True, "compact": False, "games": {}}
+DEFAULTS = {"window": None, "window_small": None, "sound": True, "compact": False, "games": {}}
 
 
 def layout(kind):
@@ -371,7 +371,7 @@ class App:
         if kind != self.kind:
             self.kind, self.L = kind, L
         cx, cy, _ = self._fit(x, y, L, small)
-        self.cfg["window"] = {"x": cx, "y": cy}
+        self.cfg["window_small" if small else "window"] = {"x": cx, "y": cy, "kind": kind}
         core.save_config(self.cfg)
         if kind != getattr(self, "_built_kind", None):
             self.build(cx, cy)
@@ -936,19 +936,53 @@ class App:
             self._compact()
 
     def _compact(self):
-        """Modo pequeño: solo Roblox y este botón. Otro clic lo devuelve todo."""
+        """Modo pequeño: solo Roblox y este botón. Otro clic lo devuelve todo.
+        Cada modo recuerda su sitio: si dejas Roblox en una esquina, abres la interfaz y la
+        vuelves a esconder, Roblox vuelve a esa esquina."""
         if not self.docked:
             return
-        self.cfg["compact"] = not self.cfg["compact"]
-        if not self.cfg["compact"]:
-            # Al volver a mostrarla, que la interfaz quepa entera en la pantalla.
-            x, y = self._pos()
-            cx, cy, _ = self._fit(x, y, self.L, False)
-            if (cx, cy) != (x, y):
-                self._move_to(cx, cy)
-                self.cfg["window"] = {"x": cx, "y": cy}
+        x, y = self._pos()
+        if self.cfg["compact"]:
+            self.cfg["window_small"] = {"x": x, "y": y, "kind": self.kind}
+            self.cfg["compact"] = False
+            _, _, work = self._fit(x, y, self.L, True)
+            kind = pick_layout(work)                   # la forma que cabe en esa pantalla
+            if kind != self.kind:
+                self.kind, self.L = kind, layout(kind)
+            cx, cy, _ = self._fit(x, y, self.L, False)  # la interfaz se abre alrededor de Roblox
+            self.cfg["window"] = {"x": cx, "y": cy, "kind": self.kind}
+            if self.kind != getattr(self, "_built_kind", None):
+                core.save_config(self.cfg)
+                self.build(cx, cy)
+                return
+        else:
+            self.cfg["window"] = {"x": x, "y": y, "kind": self.kind}
+            self.cfg["compact"] = True
+            to = self.cfg.get("window_small") or {}
+            tx, ty = (to["x"], to["y"]) if "x" in to else (x, y)
+            cx, cy, _ = self._fit(tx, ty, self.L, True)
         core.save_config(self.cfg)
+        if (cx, cy) != (x, y):
+            if self.cfg["compact"]:
+                self._placeholder()     # primero se esconde y luego se mueve: no se ve el salto
+                self._move_to(cx, cy)
+                return
+            self._move_to(cx, cy)
         self._placeholder()
+
+    def _restore_small(self):
+        """Al unirse Roblox en modo pequeño: a donde lo dejaste la última vez."""
+        to = self.cfg.get("window_small") or {}
+        if not self.cfg["compact"] or "x" not in to:
+            return
+        x, y = self._pos()
+        cx, cy, work = self._fit(to["x"], to["y"], self.L, True)
+        kind = pick_layout(work)
+        if kind != self.kind:
+            self.kind, self.L = kind, layout(kind)
+            self.build(cx, cy)
+        elif (cx, cy) != (x, y):
+            self._move_to(cx, cy)
 
     # ---------------------------------------------------------- Roblox
     def _placeholder(self):
@@ -1040,6 +1074,7 @@ class App:
             core.MASK[:] = [MINI]   # el botón de afkore tapa esa esquina del juego: que no la lea
             self.dock_state = "docked"
             if not was:
+                self._restore_small()
                 self._placeholder()
                 self._roblox_below()
                 self.log("Roblox unido a afkore", OK)
@@ -1224,6 +1259,40 @@ _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _MUTEX = None
 
 
+# ============================================================ errores
+_ERR_FILE = None
+
+
+def log_error(where, text):
+    """Apunta un fallo en errores.txt (en la carpeta de afkore) para poder ver qué pasó."""
+    try:
+        with open(core.DATA / "errores.txt", "a", encoding="utf-8") as f:
+            f.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} · afkore {VERSION} · {where}\n{text.rstrip()}\n")
+    except OSError:
+        pass
+
+
+def setup_errors():
+    """Que ningún fallo se pierda: ni los de Python ni los que cierran la app de golpe."""
+    global _ERR_FILE
+    import faulthandler
+    import traceback
+    try:
+        p = core.DATA / "errores.txt"
+        if p.exists() and p.stat().st_size > 512_000:
+            p.unlink()
+        _ERR_FILE = open(p, "a", encoding="utf-8")
+        faulthandler.enable(_ERR_FILE)
+    except OSError:
+        pass
+    sys.excepthook = lambda t, v, tb: log_error("error", "".join(traceback.format_exception(t, v, tb)))
+    threading.excepthook = lambda a: log_error(f"hilo {a.thread.name if a.thread else ''}", "".join(
+        traceback.format_exception(a.exc_type, a.exc_value, a.exc_traceback)))
+    core.ON_ERROR[0] = log_error
+    tk.Tk.report_callback_exception = lambda self, t, v, tb: log_error(
+        "interfaz", "".join(traceback.format_exception(t, v, tb)))
+
+
 def single_instance():
     """Solo una afkore abierta: si ya hay otra, se trae al frente y esta se cierra."""
     global _MUTEX
@@ -1245,4 +1314,5 @@ if __name__ == "__main__":
     if "--selftest" in sys.argv:
         selftest()
     single_instance()
+    setup_errors()
     App()

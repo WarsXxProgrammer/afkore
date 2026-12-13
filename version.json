@@ -1,4 +1,4 @@
 {
-  "version": "1.11",
-  "notes": "Con la interfaz escondida ya se puede mover Roblox a cualquier sitio arrastrando el botón de afkore."
+  "version": "1.12",
+  "notes": "El modo pequeño recuerda dónde lo dejas. Si afkore falla, queda apuntado en errores.txt (en la carpeta de afkore)."
 }

@@ -325,6 +325,7 @@ def wait_until(t):
 
 
 # ============================================================ captura
+ON_ERROR = [lambda where, text: None]   # afkore lo cambia para apuntar los fallos en errores.txt
 MASK = []   # zonas del juego (x0, y0, x1, y1) tapadas por afkore: se pintan de negro al capturar
 
 user32.WindowFromPoint.restype = wintypes.HWND
@@ -483,6 +484,8 @@ class Runner:
                 time.sleep(0.05)
                 continue
             except Exception as e:  # noqa: BLE001
+                import traceback
+                ON_ERROR[0]("captura", traceback.format_exc())
                 self.game.toast(f"No se pudo capturar la pantalla: {e}")
                 self.running = False
                 continue
@@ -503,6 +506,8 @@ class Runner:
             try:
                 self.game.step(f, now)
             except Exception as e:  # noqa: BLE001
+                import traceback
+                ON_ERROR[0]("macro", traceback.format_exc())
                 self.game.toast(f"Error: {e}")
                 self.running = False
 
