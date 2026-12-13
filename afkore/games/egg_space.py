@@ -594,6 +594,7 @@ class EggSpace:
                 v = float(np.polyfit(ts - ts[-1], ys, 1)[0])
                 if v < -250 * b.scale:  # subiendo: hora exacta de la cima
                     t_top = ts[-1] + (ys[-1] - b.top) / -v
+                    self._dbg_pred = (t_top, v)
                     self._fire = t_top - (self.cfg["lag_ms"] - self.cfg["bar_offset_ms"]) / 1000
                 elif v > 250 * b.scale:
                     self._fire = None  # ya bajando: se espera a la siguiente subida
@@ -609,6 +610,12 @@ class EggSpace:
             core.click(self.cfg["click_hold_ms"])
             self._click_t = fire
             self._post = []
+            H, W = f.shape[:2]
+            t_top, v = getattr(self, "_dbg_pred", (None, 0))
+            self._dbg = {"size": (W, H), "dt": getattr(self, "_dt", 0), "lag": self.cfg["lag_ms"],
+                         "off": self.cfg["bar_offset_ms"], "top_y": b.top, "t_top": t_top, "v": v,
+                         "late": (time.perf_counter() - fire) * 1000,
+                         "samples": [(round((t - fire) * 1000), round(float(y), 1)) for t, y in self._hist[-10:]]}
             self._react(now)
             self._fire = None
             self._set("flight", "Comprobando…")
@@ -624,6 +631,8 @@ class EggSpace:
     SWEEP = (15, -10, 30, -20, 45, 60, 80, 100, -30)
 
     def _result(self, perfect):
+        if getattr(self, "_dbg", None) is not None:
+            self._dbg["result"] = "PERFECT" if perfect else "NO PERFECT (GREAT o peor)"
         c = self.cfg
         if perfect:
             c["miss"] = 0
@@ -645,13 +654,20 @@ class EggSpace:
         """Retraso real clic -> Roblox: cuando el marcador se queda quieto tras el clic."""
         post, tc = getattr(self, "_post", []), getattr(self, "_click_t", None)
         self._post = []
-        if tc is None or len(post) < 4 or self.cfg.get("lag_locked"):
+        dbg = getattr(self, "_dbg", None)
+        if dbg is not None and tc is not None:
+            dbg["post"] = [(round((t - tc) * 1000), round(float(y), 1)) for t, y in post[:14]]
+        if tc is None or len(post) < 4:
             return
         for i, (t, y) in enumerate(post):
             nxt = [(tt, yy) for tt, yy in post[i + 1:] if tt - t < 0.08]
             # quieto durante al menos 45 ms (sirve también con pantallas de 60 Hz)
             if len(nxt) >= 2 and nxt[-1][0] - t >= 0.045 and max(abs(yy - y) for _, yy in nxt) <= 1.0:
                 lat = (t - tc) * 1000
+                if dbg is not None:
+                    dbg["lat"], dbg["freeze_y"] = lat, y
+                if self.cfg.get("lag_locked"):
+                    return
                 if 6 <= lat <= 150:
                     n = self.cfg.get("lag_n", 0)
                     w = 0.5 if n < 3 else 0.3  # los primeros lanzamientos aprenden más rápido
@@ -715,7 +731,42 @@ class EggSpace:
         if now - self._t > 45:
             self.hint, self.warn = "La animación no termina: ¿hay algún menú abierto?", True
 
+    def _report(self):
+        """Añade este lanzamiento a informe.txt (para ver qué falla en otro PC)."""
+        d, self._dbg = getattr(self, "_dbg", None), None
+        if not d:
+            return
+        try:
+            from .. import update
+            ver = update.local_version()
+        except Exception:  # noqa: BLE001
+            ver = "?"
+        lat, fy = d.get("lat"), d.get("freeze_y")
+        where = "no se pudo ver dónde paró el marcador"
+        if fy is not None:
+            dist = fy - d["top_y"]
+            when = ""
+            if d["t_top"] is not None and lat is not None:
+                reg = (lat - d["lag"] + d["off"])  # ms respecto a la cima prevista
+                when = f", Roblox lo registró {abs(reg):.0f} ms {'DESPUÉS' if reg > 0 else 'ANTES'} de la cima prevista"
+            where = f"el marcador paró a {dist:.1f} px de la cima{when}"
+        lines = [
+            f"[{time.strftime('%d/%m %H:%M:%S')}] v{ver} · Roblox {d['size'][0]}x{d['size'][1]} · "
+            f"captura cada {d['dt'] * 1000:.1f} ms · adelanto {d['lag']:.0f} ms (ajuste {d['off']:+d}) · "
+            f"retraso medido {'%.0f ms' % lat if lat is not None else '?'} · clic {d['late']:.1f} ms tarde",
+            f"   -> {d.get('result', 'sin resultado')} · {where}",
+            f"   antes del clic (ms, y): {d['samples']}",
+            f"   después del clic (ms, y): {d.get('post', [])}",
+        ]
+        try:
+            path = core.DATA / "informe.txt"
+            old = path.read_text(encoding="utf-8").splitlines()[-200:] if path.exists() else []
+            path.write_text("\n".join(old + lines) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+
     def _done_throw(self):
+        self._report()
         self._seen = 0
         self.stats["throws"] += 1
         self.emit("pulse", "throws")

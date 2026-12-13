@@ -1,4 +1,4 @@
 {
-  "version": "1.5",
-  "notes": "Si sale GREAT, la barra se reajusta sola hasta sacar PERFECT. Acceso directo en Inicio y escritorio."
+  "version": "1.6",
+  "notes": "Guarda un informe de cada lanzamiento (informe.txt) para encontrar por qué sale GREAT."
 }
