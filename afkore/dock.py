@@ -96,6 +96,24 @@ def set_hole(hwnd, w, h, hole=None):
     u.SetWindowRgn(hwnd, full, True)  # Windows se queda con la región
 
 
+def set_shape(hwnd, w, h, hole, button, compact):
+    """Forma de afkore con Roblox unido: todo menos el hueco (más el botón de afkore, que va
+    encima del juego) o, en modo pequeño, solo ese botón."""
+    gdi.CreateRoundRectRgn.restype = wintypes.HANDLE
+    bx0, by0, bx1, by1 = button
+    btn = gdi.CreateRoundRectRgn(bx0, by0, bx1 + 1, by1 + 1, 12, 12)
+    if compact:
+        u.SetWindowRgn(hwnd, btn, True)
+        return
+    full = gdi.CreateRectRgn(0, 0, w, h)
+    cut = gdi.CreateRectRgn(*hole)
+    gdi.CombineRgn(full, full, cut, 4)  # RGN_DIFF
+    gdi.CombineRgn(full, full, btn, 2)  # RGN_OR
+    gdi.DeleteObject(cut)
+    gdi.DeleteObject(btn)
+    u.SetWindowRgn(hwnd, full, True)
+
+
 def set_taskbar(hwnd, show):
     ex = u.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
     u.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex | EX_APPWINDOW) if show else (ex & ~EX_APPWINDOW))

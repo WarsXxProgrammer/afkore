@@ -50,10 +50,11 @@ user32 = ctypes.windll.user32
 # no cambia nunca, y cabe también en una pantalla vertical.
 M, HDR = 10, 44
 RW, RH = 720, 540
+MINI = (12, 64, 46, 98)  # botón de afkore dentro del juego (arriba a la izquierda, bajo el menú de Roblox)
 SIDE_W, BOTTOM_H, TALL_PANEL_H = 300, 150, 200
 PW = 420
 
-DEFAULTS = {"window": None, "sound": True, "games": {}}
+DEFAULTS = {"window": None, "sound": True, "compact": False, "games": {}}
 
 
 def layout(kind):
@@ -526,6 +527,7 @@ class App:
         hx0, hy0, hx1, hy1 = L["hole"]
         c.create_rectangle(hx0 - 1, hy0 - 1, hx1, hy1, outline=LINE, fill=HOLE)
         self._built_kind = self.kind
+        self._draw_mini()
 
         self._panel()
         self._bottom()
@@ -864,12 +866,72 @@ class App:
             self.keys[vk] = down
         return True
 
+    # ------------------------------------------------- botón dentro del juego
+    def _mini_box(self):
+        hx0, hy0 = self.L["hole"][:2]
+        return hx0 + MINI[0], hy0 + MINI[1], hx0 + MINI[2], hy0 + MINI[3]
+
+    def _draw_mini(self):
+        """Botón de afkore encima del juego: clic = mostrar u ocultar la interfaz; arrastrar = mover."""
+        c = self.c
+        x0, y0, x1, y1 = self._mini_box()
+        w = x1 - x0
+        self.mini_bg = c.create_image(x0, y0, image=self._mini_img(False), anchor="nw", tags="mini")
+        c.create_image(x0 + w // 2, y0 + w // 2, image=self.img["mark"], tags="mini")
+        self.mini_dot = c.create_oval(x1 - 10, y0 + 3, x1 - 4, y0 + 9, fill=TXT3, outline="", tags="mini")
+        c.tag_bind("mini", "<ButtonPress-1>", self._mini_press)
+        c.tag_bind("mini", "<B1-Motion>", self._mini_motion)
+        c.tag_bind("mini", "<ButtonRelease-1>", self._mini_release)
+        c.tag_bind("mini", "<Enter>", lambda e: (c.itemconfigure(self.mini_bg, image=self._mini_img(True)),
+                                                 c.configure(cursor="hand2")))
+        c.tag_bind("mini", "<Leave>", lambda e: (c.itemconfigure(self.mini_bg, image=self._mini_img(False)),
+                                                 c.configure(cursor="")))
+        self._paint_mini()
+
+    def _mini_img(self, hover):
+        w = MINI[2] - MINI[0]
+        ring = ACC if self.runner.running else LINE
+        return rr(w, w, 10, CARD_HI if hover else BG, outline=ring, width=2 if self.runner.running else 1)
+
+    def _paint_mini(self):
+        if getattr(self, "mini_bg", None) is None or self.view != "main":
+            return
+        run = self.runner.running
+        self.c.itemconfigure(self.mini_dot, fill=(WARN if self.runner.paused else OK) if run else TXT3)
+        self.c.itemconfigure(self.mini_bg, image=self._mini_img(False))
+
+    def _mini_press(self, e):
+        self._mini_moved = False
+        self._mini_at = (e.x_root, e.y_root)
+        self._drag_start(e)
+
+    def _mini_motion(self, e):
+        if not self._mini_moved and abs(e.x_root - self._mini_at[0]) + abs(e.y_root - self._mini_at[1]) < 5:
+            return
+        self._mini_moved = True
+        self._drag_move(e)
+
+    def _mini_release(self, e):
+        if self._mini_moved:
+            self._drag_end(e)
+        else:
+            self._drag_pos = None
+            self._compact()
+
+    def _compact(self):
+        """Modo pequeño: solo Roblox y este botón. Otro clic lo devuelve todo."""
+        if not self.docked:
+            return
+        self.cfg["compact"] = not self.cfg["compact"]
+        core.save_config(self.cfg)
+        self._placeholder()
+
     # ---------------------------------------------------------- Roblox
     def _placeholder(self):
         """Recuadro de Roblox: hueco si Roblox está unido; si no, un texto que dice qué hacer."""
         main = self.view == "main"
         if main and self.docked:
-            key = ("hole", self.kind)
+            key = ("hole", self.kind, self.cfg["compact"])
         elif not main:
             key = ("none",)
         elif self.dock_state == "fullscreen":
@@ -883,7 +945,8 @@ class App:
         self._ph_key = key
         if key[0] == "hole":
             self.host.place_forget()
-            dock.set_hole(self.hwnd, self.L["W"], self.L["H"], self.L["hole"])
+            dock.set_shape(self.hwnd, self.L["W"], self.L["H"], self.L["hole"], self._mini_box(),
+                           self.cfg["compact"])
             return
         dock.set_hole(self.hwnd, 0, 0, None)
         if key[0] == "none":
@@ -900,7 +963,8 @@ class App:
     def _undock(self):
         if self.runner.running:
             self.runner.stop()
-        core.TARGET.hwnd = core.TARGET.top = None
+        core.TARGET.hwnd = core.TARGET.top = core.TARGET.frame = None
+        core.MASK.clear()
         self.dock.detach()
         self.docked = False
         self._ph_key = None
@@ -948,7 +1012,8 @@ class App:
         was = self.docked
         if res == "ok":
             self.docked, self.dock_fail = True, 0
-            core.TARGET.hwnd, core.TARGET.top = self.dock.hwnd, None
+            core.TARGET.hwnd, core.TARGET.top, core.TARGET.frame = self.dock.hwnd, None, self.hwnd
+            core.MASK[:] = [MINI]   # el botón de afkore tapa esa esquina del juego: que no la lea
             self.dock_state = "docked"
             if not was:
                 self._placeholder()
@@ -992,6 +1057,9 @@ class App:
 
     def _tick_main(self, now):
         c, g, run = self.c, self.sel, self.runner.running
+        if run != self.was_running or (run and self.runner.paused != getattr(self, "_mini_paused", None)):
+            self._mini_paused = run and self.runner.paused
+            self._paint_mini()
         if run != self.was_running:
             self._paint_btn()
             if not run and self.t_start is not None:  # se paró solo (error)

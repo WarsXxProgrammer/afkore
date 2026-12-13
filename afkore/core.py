@@ -154,7 +154,8 @@ user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.c_void_p]
 
 class _Target:
     hwnd = None       # ventana de Roblox a la que va la entrada
-    top = None        # ventana de afkore cuando Roblox va dentro de ella
+    top = None        # (ya no se usa: Roblox ya no va dentro de afkore)
+    frame = None      # ventana de afkore (su botón va encima del juego)
     lease = 0.0       # hasta cuándo seguimos necesitando Roblox delante
     prev = None       # ventana que tenías delante antes de que afkore la cambiara
     cursor = None     # dónde tenías el ratón
@@ -324,12 +325,30 @@ def wait_until(t):
 
 
 # ============================================================ captura
+MASK = []   # zonas del juego (x0, y0, x1, y1) tapadas por afkore: se pintan de negro al capturar
+
+user32.WindowFromPoint.restype = wintypes.HWND
+user32.WindowFromPoint.argtypes = [wintypes.POINT]
+user32.GetAncestor.restype = wintypes.HWND
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+
+
+class _BIH(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("w", ctypes.c_long), ("h", ctypes.c_long), ("planes", wintypes.WORD),
+                ("bits", wintypes.WORD), ("comp", wintypes.DWORD), ("img", wintypes.DWORD),
+                ("xp", ctypes.c_long), ("yp", ctypes.c_long), ("used", wintypes.DWORD), ("imp", wintypes.DWORD)]
+
+
 class Capture:
-    """Captura solo la zona de Roblox, en la pantalla en la que esté."""
+    """Captura solo la zona de Roblox. Si se ve en pantalla, captura rápida de la pantalla en la
+    que esté; si está tapado por otra ventana (o se sale de la pantalla), le pide la imagen a la
+    propia ventana de Roblox, que es algo más lenta pero no necesita verlo."""
 
     def __init__(self):
         self.cams = {}
         self.outs = None
+        self.pw = None
+        self.hidden = False   # True si la última imagen se sacó con Roblox tapado
 
     def _outputs(self):
         if self.outs is None:
@@ -342,19 +361,63 @@ class Capture:
                     self.outs.append(((d, i), (c.left, c.top, c.right, c.bottom)))
         return self.outs
 
-    def grab(self, rect):
+    @staticmethod
+    def covered(hwnd, rect):
+        """¿Hay otra ventana encima de Roblox?"""
+        x0, y0, x1, y1 = rect
+        for fx in (0.08, 0.5, 0.92):
+            for fy in (0.08, 0.5, 0.92):
+                px, py = int(x0 + (x1 - x0) * fx), int(y0 + (y1 - y0) * fy)
+                if any(m[0] <= px - x0 < m[2] and m[1] <= py - y0 < m[3] for m in MASK):
+                    continue
+                w = user32.WindowFromPoint(wintypes.POINT(px, py))
+                root = user32.GetAncestor(w, 2) if w else None   # GA_ROOT
+                if root != hwnd and (not TARGET.frame or root != TARGET.frame):
+                    return True
+        return False
+
+    def _print(self, hwnd, w, h):
+        """Imagen de la ventana de Roblox aunque esté tapada (no si está minimizada)."""
+        gdi = ctypes.windll.gdi32
+        if self.pw is None or self.pw[0] != (hwnd, w, h):
+            if self.pw:
+                gdi.DeleteObject(self.pw[3])
+                gdi.DeleteDC(self.pw[2])
+            hdc = user32.GetDC(hwnd)
+            mdc = gdi.CreateCompatibleDC(hdc)
+            bmp = gdi.CreateCompatibleBitmap(hdc, w, h)
+            user32.ReleaseDC(hwnd, hdc)
+            gdi.SelectObject(mdc, bmp)
+            self.pw = ((hwnd, w, h), ctypes.create_string_buffer(w * h * 4), mdc, bmp)
+        _, buf, mdc, bmp = self.pw
+        if not user32.PrintWindow(hwnd, mdc, 3):  # PW_CLIENTONLY | PW_RENDERFULLCONTENT
+            return None
+        bi = _BIH(ctypes.sizeof(_BIH), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+        if not gdi.GetDIBits(mdc, bmp, 0, h, buf, ctypes.byref(bi), 0):
+            return None
+        return np.frombuffer(buf, np.uint8).reshape(h, w, 4).copy()
+
+    def grab(self, rect, hwnd=None):
         """Fotograma BGRA de `rect` (coordenadas de pantalla), None si no hay uno nuevo.
-        Lanza ValueError si Roblox no cabe entero en una pantalla."""
+        Lanza ValueError si no se puede ver Roblox."""
         import dxcam
         x0, y0, x1, y1 = rect
         cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+        out = None
         for key, (l, t, r, b) in self._outputs():
             if l <= cx < r and t <= cy < b:
+                out = key, (l, t, r, b)
                 break
-        else:
+        inside = out and x0 >= out[1][0] and y0 >= out[1][1] and x1 <= out[1][2] and y1 <= out[1][3]
+        if hwnd and (not inside or self.covered(hwnd, rect)):
+            self.hidden = True
+            return self._print(hwnd, x1 - x0, y1 - y0)
+        self.hidden = False
+        if not out:
             raise ValueError("Roblox no está en ninguna pantalla")
-        if x0 < l or y0 < t or x1 > r or y1 > b:
+        if not inside:
             raise ValueError("Roblox se sale de la pantalla")
+        key, (l, t, r, b) = out
         cam = self.cams.get(key)
         if cam is None:
             cam = self.cams[key] = dxcam.create(device_idx=key[0], output_idx=key[1], output_color="BGRA")
@@ -414,7 +477,7 @@ class Runner:
                 time.sleep(0.02)
                 continue
             try:
-                f = cap.grab(self.rect)
+                f = cap.grab(self.rect, TARGET.hwnd)
             except ValueError as e:
                 self.paused, self.why = True, str(e)
                 time.sleep(0.05)
@@ -427,6 +490,11 @@ class Runner:
             if f is None:
                 time.sleep(0.0004)
                 continue
+            if MASK:
+                if not f.flags.writeable:
+                    f = f.copy()
+                for mx0, my0, mx1, my1 in MASK:
+                    f[my0:my1, mx0:mx1] = 0
             self.paused = False
             frames += 1
             if now - t_fps >= 0.5:
