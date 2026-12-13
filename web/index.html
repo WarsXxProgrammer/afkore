@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>afkore · Macros AFK para Roblox</title>
-<meta name="description" content="Deja Roblox farmeando mientras haces otra cosa. Se instala con un comando en 10 segundos.">
+<meta name="description" content="Deja Roblox farmeando mientras haces otra cosa. Gratis para Windows 10 y 11.">
 <meta property="og:title" content="afkore · Macros AFK para Roblox">
-<meta property="og:description" content="Deja Roblox farmeando mientras haces otra cosa. Se instala en 10 segundos.">
+<meta property="og:description" content="Deja Roblox farmeando mientras haces otra cosa.">
 <meta property="og:image" content="https://raw.githubusercontent.com/WarsXxProgrammer/afkore/main/web/img/og.png">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
@@ -20,7 +20,7 @@
   :root {
     --bg: #0f1013; --s1: #15161a; --s2: #1b1c21; --s3: #222328; --line: #26272d; --line2: #33343b;
     --tx: #f2f3f5; --tx2: #a6aab4; --tx3: #6f737d;
-    --acc: #ff7a3d; --acc2: #ff9461; --accdim: #2a1a12; --ok: #3ecf8e;
+    --acc: #ff7a3d; --acc2: #ff9461; --ok: #3ecf8e;
     --head: "Bricolage Grotesque", system-ui, sans-serif;
     --body: "Geist", "Segoe UI", system-ui, sans-serif;
     --mono: "Geist Mono", ui-monospace, Consolas, monospace;
@@ -30,11 +30,13 @@
   body { background: var(--bg); color: var(--tx); font: 400 16px/1.6 var(--body); -webkit-font-smoothing: antialiased; }
   a { color: inherit; }
   img { display: block; }
+  button { font: inherit; color: inherit; }
   .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
   ::selection { background: var(--acc); color: #160b05; }
+  [id] { scroll-margin-top: 88px; }
 
   /* nav */
-  nav { position: sticky; top: 0; z-index: 10; background: rgba(15,16,19,.9); backdrop-filter: blur(8px); border-bottom: 1px solid transparent; transition: border-color .2s; }
+  nav { position: sticky; top: 0; z-index: 10; background: rgba(15,16,19,.92); backdrop-filter: blur(8px); border-bottom: 1px solid transparent; transition: border-color .2s; }
   nav.scrolled { border-color: var(--line); }
   nav .wrap { display: flex; align-items: center; height: 64px; gap: 28px; }
   .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font: 800 21px var(--head); letter-spacing: -.02em; }
@@ -42,45 +44,42 @@
   nav .links { display: flex; gap: 22px; margin-left: auto; font-size: 14.5px; color: var(--tx2); }
   nav .links a { text-decoration: none; transition: color .15s; }
   nav .links a:hover { color: var(--tx); }
-  .nav-cta { font: 600 14px var(--body); background: var(--tx); color: var(--bg); text-decoration: none; padding: 8px 14px; border-radius: 8px; }
-  .nav-cta:hover { background: #fff; }
+  .nav-cta { font: 600 14px var(--body); background: var(--acc); color: #1a0c04; text-decoration: none; padding: 8px 14px; border-radius: 8px; transition: background .15s; }
+  .nav-cta:hover { background: var(--acc2); }
 
   /* hero */
   .hero { display: grid; grid-template-columns: 1.25fr .75fr; gap: 56px; align-items: center; padding: 72px 0 88px; }
-  .hero > div, .steps li > div { min-width: 0; }
+  .hero > div { min-width: 0; }
   .eyebrow { display: inline-flex; align-items: center; gap: 8px; font: 500 13px var(--mono); color: var(--tx2); margin-bottom: 22px; }
   .eyebrow b { color: var(--acc); font-weight: 500; }
   h1 { font: 800 clamp(40px, 6vw, 64px)/1.02 var(--head); letter-spacing: -.035em; }
   h1 .hl { color: var(--acc); }
   .lead { margin-top: 20px; max-width: 520px; font-size: 18px; color: var(--tx2); }
 
-  /* install */
-  .install { margin-top: 36px; background: var(--s1); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
-  .install-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--line); font-size: 13.5px; color: var(--tx2); }
-  .install-head strong { color: var(--tx); font-weight: 600; }
-  .steps { list-style: none; }
-  .steps li { display: grid; grid-template-columns: 34px 1fr; gap: 12px; padding: 16px 20px; align-items: center; }
-  .steps li + li { border-top: 1px dashed var(--line); }
-  .n { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font: 500 12.5px var(--mono); background: var(--s3); color: var(--tx2); }
-  .steps li.main .n { background: var(--acc); color: #1a0c04; }
-  kbd { font: 500 13px var(--mono); background: var(--s3); border: 1px solid var(--line2); border-bottom-width: 3px; border-radius: 6px; padding: 2px 8px; color: var(--tx); white-space: nowrap; }
-  .cmd { display: flex; gap: 8px; margin-top: 10px; }
-  .cmd code { flex: 1; min-width: 0; font: 400 13.5px/1.5 var(--mono); background: #0b0c0e; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; overflow-x: auto; white-space: nowrap; color: var(--tx2); scrollbar-width: thin; }
-  .cmd code .k { color: var(--acc2); }
-  .cmd code .u { color: var(--tx); }
-  .copy { flex: none; font: 600 14px var(--body); background: var(--acc); color: #1a0c04; border: 0; border-radius: 10px; padding: 0 18px; cursor: pointer; display: flex; align-items: center; gap: 8px; transition: background .15s, transform .1s; }
-  .copy:hover { background: var(--acc2); }
-  .copy:active { transform: scale(.97); }
-  .copy.done { background: var(--ok); }
-  .copy svg { width: 16px; height: 16px; }
-  .install-foot { padding: 12px 20px; background: var(--s2); font-size: 13.5px; color: var(--tx3); display: flex; gap: 6px 18px; flex-wrap: wrap; }
-  .install-foot a { color: var(--tx2); text-underline-offset: 3px; }
+  /* descargar */
+  .get { margin-top: 36px; }
+  .dl { display: inline-flex; align-items: center; gap: 14px; background: var(--acc); color: #1a0c04; text-decoration: none; border-radius: 14px; padding: 16px 24px 16px 20px; transition: background .15s, transform .1s; }
+  .dl:hover { background: var(--acc2); }
+  .dl:active { transform: scale(.98); }
+  .dl svg { width: 26px; height: 26px; }
+  .dl strong { display: block; font: 700 18px/1.2 var(--body); }
+  .dl small { display: block; font: 500 13px var(--mono); opacity: .75; }
+  .get-note { margin-top: 12px; font-size: 13.5px; color: var(--tx3); }
+  .after { margin-top: 28px; background: var(--s1); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+  .after-head { padding: 13px 20px; border-bottom: 1px solid var(--line); font-size: 13.5px; color: var(--tx2); display: flex; justify-content: space-between; gap: 12px; }
+  .after-head strong { color: var(--tx); font-weight: 600; }
+  .after ol { list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); }
+  .after li { padding: 18px 20px; font-size: 14.5px; color: var(--tx2); }
+  .after li + li { border-left: 1px dashed var(--line); }
+  .after li b { color: var(--tx); font-weight: 600; }
+  .n { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; font: 500 12px var(--mono); background: var(--s3); color: var(--tx2); margin-bottom: 10px; }
+  .after li:first-child .n { background: var(--acc); color: #1a0c04; }
   .pc-only { display: none; margin-top: 14px; font-size: 14px; color: var(--acc2); }
   @media (pointer: coarse) { .pc-only { display: block; } }
 
   /* demo */
   .demo { justify-self: center; width: 100%; max-width: 300px; }
-  .demo-card { background: var(--s1); border: 1px solid var(--line); border-radius: 20px; padding: 26px 24px 22px; position: relative; }
+  .demo-card { background: var(--s1); border: 1px solid var(--line); border-radius: 20px; padding: 26px 24px 22px; }
   .demo-game { display: flex; align-items: center; gap: 12px; }
   .demo-game img { width: 44px; height: 48px; object-fit: cover; border-radius: 10px; }
   .demo-game span { display: block; font-size: 12.5px; color: var(--tx3); }
@@ -89,38 +88,61 @@
   .bar { position: relative; width: 52px; height: 100%; border: 4px solid #050505; border-radius: 12px; overflow: hidden;
          background: linear-gradient(#3fdc7a 0%, #c9e14a 30%, #f5b544 55%, #f07a3c 78%, #e5484d 100%); }
   .marker { position: absolute; left: -2px; right: -2px; height: 7px; background: #fff; box-shadow: 0 0 0 2px #050505; bottom: 0; animation: rise 3.4s cubic-bezier(.45,.05,.55,.95) infinite; }
-  .perfect { position: absolute; top: -6px; left: calc(50% + 40px); font: 800 22px var(--head); letter-spacing: -.01em; color: #fff;
-             -webkit-text-stroke: 5px #050505; paint-order: stroke fill; transform-origin: left center; opacity: 0; animation: pop 3.4s infinite; }
+  .perfect { position: absolute; top: -6px; left: calc(50% + 40px); font: 800 22px var(--head); color: #fff; -webkit-text-stroke: 5px #050505; paint-order: stroke fill; transform-origin: left center; opacity: 0; animation: pop 3.4s infinite; }
   .perfect::after { content: "PERFECT"; position: absolute; inset: 0; -webkit-text-stroke: 0; background: linear-gradient(90deg,#ff5f6d,#ffc371,#5ef38c,#47b4ff,#c86bff); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .click { position: absolute; top: -2px; left: calc(50% - 64px); font: 500 12px var(--mono); color: var(--tx3); opacity: 0; animation: pop 3.4s infinite; }
   @keyframes rise { 0% { bottom: 0; } 42% { bottom: calc(100% - 7px); } 72% { bottom: calc(100% - 7px); opacity: 1; } 80% { opacity: 0; bottom: calc(100% - 7px); } 81% { bottom: 0; opacity: 0; } 92%, 100% { bottom: 0; opacity: 1; } }
   @keyframes pop { 0%, 41% { opacity: 0; transform: scale(.6); } 45% { opacity: 1; transform: scale(1.12); } 49%, 70% { opacity: 1; transform: scale(1); } 78%, 100% { opacity: 0; transform: scale(1); } }
   .pill { display: flex; align-items: center; gap: 10px; background: #111215; border: 1px solid #2b2c33; border-radius: 999px; padding: 8px 8px 8px 14px; font-size: 13.5px; font-weight: 500; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 0 rgba(62,207,142,.5); animation: pulse 1.8s infinite; }
-  @keyframes pulse { 70% { box-shadow: 0 0 0 7px rgba(62,207,142,0); } 100% { box-shadow: 0 0 0 0 rgba(62,207,142,0); } }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); animation: pulse 1.8s infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(62,207,142,.5); } 70%, 100% { box-shadow: 0 0 0 7px rgba(62,207,142,0); } }
   .pill .key { margin-left: auto; font: 600 12px var(--mono); background: var(--acc); color: #1a0c04; border-radius: 999px; padding: 3px 10px; }
 
   /* sections */
   section { padding: 88px 0; border-top: 1px solid var(--line); }
-  .sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; margin-bottom: 36px; flex-wrap: wrap; }
-  h2 { font: 800 clamp(30px, 4vw, 40px)/1.1 var(--head); letter-spacing: -.03em; }
-  .sec-head p { color: var(--tx2); max-width: 420px; }
+  h2 { font: 800 clamp(30px, 4vw, 40px)/1.1 var(--head); letter-spacing: -.03em; margin-bottom: 32px; }
 
-  /* games */
-  .games { display: grid; grid-template-columns: 1.6fr 1fr; gap: 16px; }
-  .game { background: var(--s1); border: 1px solid var(--line); border-radius: 18px; padding: 26px; display: grid; grid-template-columns: 112px 1fr; gap: 24px; }
-  .game > img { width: 112px; height: 124px; object-fit: cover; border-radius: 14px; }
-  .tag { display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--mono); color: var(--ok); }
+  /* juegos */
+  .games { display: grid; gap: 12px; }
+  .game { width: 100%; text-align: left; cursor: pointer; display: grid; grid-template-columns: 76px 1fr auto; align-items: center; gap: 20px;
+          background: var(--s1); border: 1px solid var(--line); border-radius: 16px; padding: 14px 22px 14px 14px; transition: border-color .15s, background .15s; }
+  .game:hover { border-color: var(--line2); background: var(--s2); }
+  .game:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+  .game img { width: 76px; height: 76px; object-fit: cover; border-radius: 12px; }
+  .game h3 { font: 800 21px/1.2 var(--head); letter-spacing: -.02em; }
+  .game .meta { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; font-size: 14px; color: var(--tx2); }
+  .tag { display: inline-flex; align-items: center; gap: 6px; font: 500 12.5px var(--mono); color: var(--ok); }
   .tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-  .game h3 { font: 800 24px/1.15 var(--head); letter-spacing: -.02em; margin: 8px 0 16px; }
-  .modes { list-style: none; display: grid; gap: 12px; }
-  .modes li { padding-left: 16px; border-left: 2px solid var(--line2); }
-  .modes strong { display: block; font-weight: 600; font-size: 15px; }
-  .modes span { color: var(--tx2); font-size: 14.5px; }
-  .soon { border: 1.5px dashed var(--line2); border-radius: 18px; padding: 26px; display: flex; flex-direction: column; justify-content: center; gap: 8px; color: var(--tx3); }
-  .soon strong { font: 800 22px var(--head); color: var(--tx2); letter-spacing: -.02em; }
+  .watch { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; padding: 9px 14px; border-radius: 10px; background: var(--s3); border: 1px solid var(--line2); white-space: nowrap; }
+  .watch svg { width: 14px; height: 14px; }
+  .game:hover .watch { background: var(--acc); border-color: var(--acc); color: #1a0c04; }
+  .game.soon { cursor: default; border-style: dashed; background: transparent; grid-template-columns: 76px 1fr; }
+  .game.soon:hover { background: transparent; border-color: var(--line); }
+  .soon .ph { width: 76px; height: 76px; border-radius: 12px; border: 1.5px dashed var(--line2); display: grid; place-items: center; font: 800 28px var(--head); color: var(--tx3); }
+  .soon h3 { color: var(--tx2); }
 
-  /* features */
+  /* modal de vídeos */
+  dialog { margin: auto; width: min(960px, calc(100% - 32px)); max-height: calc(100% - 32px); background: var(--s1); color: var(--tx); border: 1px solid var(--line2); border-radius: 20px; padding: 0; }
+  dialog::backdrop { background: rgba(5,5,7,.78); }
+  dialog[open] { animation: rise-in .22s ease-out; }
+  @keyframes rise-in { from { opacity: 0; transform: translateY(12px) scale(.985); } }
+  .dlg-head { display: flex; align-items: center; gap: 14px; padding: 18px 20px; border-bottom: 1px solid var(--line); }
+  .dlg-head img { width: 44px; height: 44px; border-radius: 10px; object-fit: cover; }
+  .dlg-head h3 { font: 800 20px var(--head); letter-spacing: -.02em; }
+  .dlg-head span { display: block; font-size: 13.5px; color: var(--tx3); }
+  .close { margin-left: auto; width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--line2); background: var(--s3); cursor: pointer; display: grid; place-items: center; }
+  .close:hover { background: #2a2b31; }
+  .close:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+  .close svg { width: 16px; height: 16px; }
+  .clips { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 20px; }
+  .clip .screen { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #0b0c0e; border: 1px solid var(--line); }
+  .clip video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .clip .empty { position: absolute; inset: 0; display: none; place-items: center; text-align: center; color: var(--tx3); font-size: 14px; }
+  .clip .screen.missing video { display: none; }
+  .clip .screen.missing .empty { display: grid; }
+  .clip strong { display: block; margin-top: 14px; font-weight: 600; }
+  .clip p { color: var(--tx2); font-size: 14.5px; margin-top: 2px; }
+
+  /* atajos */
   .feats { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
   .feat { padding: 24px; background: var(--s1); }
   .feat + .feat { border-left: 1px solid var(--line); }
@@ -128,7 +150,7 @@
   .feat strong { display: block; font-weight: 600; margin-bottom: 4px; }
   .feat span { color: var(--tx2); font-size: 14.5px; }
 
-  /* faq */
+  /* preguntas */
   .faq { display: grid; grid-template-columns: 1fr 1fr; gap: 0 40px; }
   details { border-bottom: 1px solid var(--line); }
   summary { list-style: none; cursor: pointer; padding: 20px 0; font-weight: 600; display: flex; justify-content: space-between; gap: 16px; }
@@ -136,25 +158,21 @@
   summary::after { content: "+"; font: 400 22px/1 var(--mono); color: var(--tx3); transition: transform .2s; }
   details[open] summary::after { transform: rotate(45deg); color: var(--acc); }
   details p { color: var(--tx2); padding: 0 0 20px; font-size: 15px; }
-  details code { font: 13px var(--mono); background: var(--s2); padding: 1px 6px; border-radius: 5px; color: var(--tx); }
   details a { color: var(--acc2); text-underline-offset: 3px; }
 
-  /* zip */
-  .zip { display: grid; grid-template-columns: 1fr 1.4fr; gap: 40px; align-items: start; }
-  .zip p { color: var(--tx2); margin-top: 12px; }
-  .zip ol { list-style: none; counter-reset: s; display: grid; gap: 10px; }
-  .zip li { counter-increment: s; display: grid; grid-template-columns: 34px 1fr; gap: 12px; align-items: center; background: var(--s1); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; color: var(--tx2); font-size: 15px; }
-  .zip li::before { content: counter(s); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font: 500 12.5px var(--mono); background: var(--s3); color: var(--tx2); }
-  .zip li b { color: var(--tx); font-weight: 600; }
-  .btn2 { display: inline-flex; align-items: center; gap: 8px; margin-top: 22px; font: 600 15px var(--body); text-decoration: none; background: var(--s3); border: 1px solid var(--line2); border-radius: 10px; padding: 11px 18px; transition: background .15s; }
-  .btn2:hover { background: #2a2b31; }
-  .btn2 small { color: var(--tx3); font-weight: 400; }
-
-  /* credits */
-  .credit { display: flex; align-items: center; gap: 22px; background: var(--s1); border: 1px solid var(--line); border-radius: 18px; padding: 24px 26px; max-width: 560px; }
-  .credit img { width: 72px; height: 72px; border-radius: 50%; box-shadow: 0 0 0 4px var(--s1), 0 0 0 6px var(--acc); }
-  .credit .who { font: 800 26px var(--head); letter-spacing: -.02em; }
-  .credit .role { color: var(--tx2); font-size: 15px; }
+  /* créditos */
+  .profile { max-width: 380px; background: var(--s1); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
+  .banner { height: 96px; background: var(--acc);
+            background-image: radial-gradient(circle at 85% 30%, rgba(255,255,255,.18) 0 22px, transparent 23px), radial-gradient(circle at 70% 85%, rgba(0,0,0,.12) 0 40px, transparent 41px); }
+  .profile-body { padding: 0 22px 22px; }
+  .avatar { width: 92px; height: 92px; border-radius: 50%; border: 6px solid var(--s1); margin-top: -46px; background: var(--s1); }
+  .profile .name { font: 800 24px/1.1 var(--head); letter-spacing: -.02em; margin-top: 10px; }
+  .profile .handle { color: var(--tx3); font-size: 14px; }
+  .profile hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+  .profile .lbl { font: 500 12px var(--mono); color: var(--tx3); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { font-size: 13px; font-weight: 500; padding: 4px 10px; border-radius: 999px; background: var(--s3); border: 1px solid var(--line2); display: inline-flex; align-items: center; gap: 6px; }
+  .chip i { width: 8px; height: 8px; border-radius: 50%; background: var(--acc); }
 
   footer { border-top: 1px solid var(--line); padding: 30px 0 40px; color: var(--tx3); font-size: 13.5px; }
   footer .wrap { display: flex; justify-content: space-between; gap: 12px 30px; flex-wrap: wrap; }
@@ -163,23 +181,25 @@
   @media (max-width: 860px) {
     .hero { grid-template-columns: 1fr; padding-top: 48px; gap: 48px; }
     .demo { max-width: 340px; }
-    .games, .faq, .zip { grid-template-columns: 1fr; }
+    .faq, .clips { grid-template-columns: 1fr; }
+    .after ol { grid-template-columns: 1fr; }
+    .after li + li { border-left: 0; border-top: 1px dashed var(--line); }
     .feats { grid-template-columns: 1fr 1fr; }
     .feat:nth-child(3) { border-left: 0; }
     .feat:nth-child(n+3) { border-top: 1px solid var(--line); }
     nav .links { display: none; }
     .nav-cta { margin-left: auto; }
   }
-  @media (max-width: 520px) {
-    .game { grid-template-columns: 1fr; }
+  @media (max-width: 560px) {
+    .game { grid-template-columns: 60px 1fr; padding-right: 14px; }
+    .game img, .soon .ph { width: 60px; height: 60px; }
+    .game .watch { grid-column: 1 / -1; justify-content: center; }
     .feats { grid-template-columns: 1fr; }
     .feat + .feat { border-left: 0; border-top: 1px solid var(--line); }
-    .cmd { flex-direction: column; }
-    .copy { justify-content: center; padding: 12px; }
   }
   @media (prefers-reduced-motion: reduce) {
     .marker { animation: none; bottom: calc(100% - 7px); }
-    .perfect, .click { animation: none; opacity: 1; }
+    .perfect { animation: none; opacity: 1; }
     .dot { animation: none; }
   }
 </style>
@@ -192,9 +212,9 @@
     <div class="links">
       <a href="#juegos">Juegos</a>
       <a href="#preguntas">Preguntas</a>
-      <a href="#zip">Descarga manual</a>
+      <a href="#creditos">Créditos</a>
     </div>
-    <a class="nav-cta" href="#instalar">Instalar</a>
+    <a class="nav-cta" href="#descargar">Descargar</a>
   </div>
 </nav>
 
@@ -206,29 +226,22 @@
         <h1>Deja Roblox <span class="hl">farmeando</span> mientras haces otra cosa.</h1>
         <p class="lead">afkore mira la pantalla y juega por ti: lanza, clava la barra en PERFECT y pilla los x2. No toca el juego por dentro, solo pulsa como lo harías tú.</p>
 
-        <div class="install" id="instalar">
-          <div class="install-head"><strong>Instalar</strong><span>10 segundos · Windows 10 y 11</span></div>
-          <ol class="steps">
-            <li><span class="n">1</span><div>Pulsa <kbd>Win</kbd> + <kbd>R</kbd> en el teclado</div></li>
-            <li class="main"><span class="n">2</span>
-              <div>Copia esto y pégalo en la ventanita que sale
-                <div class="cmd">
-                  <code id="cmd"><span class="k">powershell</span> -c "irm <span class="u">https://raw.githubusercontent.com/WarsXxProgrammer/afkore/main/install.ps1</span> | iex"</code>
-                  <button class="copy" id="copy" type="button">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>
-                    <span>Copiar</span>
-                  </button>
-                </div>
-              </div>
-            </li>
-            <li><span class="n">3</span><div>Pulsa <kbd>Enter</kbd>. Se instala sola y se abre. Ya está.</div></li>
-          </ol>
-          <div class="install-foot">
-            <span>Sin carpetas, sin .zip y sin avisos raros.</span>
-            <a href="#zip">¿Prefieres descargarlo a mano?</a>
+        <div class="get" id="descargar">
+          <a class="dl" href="https://github.com/WarsXxProgrammer/afkore/raw/descargas/afkore.zip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+            <span><strong>Descargar afkore</strong><small><span id="ver-dl">Windows 10 y 11</span> · 32 MB</small></span>
+          </a>
+          <p class="pc-only">Estás en el móvil: afkore es para PC. Abre este link allí.</p>
+
+          <div class="after">
+            <div class="after-head"><strong>Cuando se descargue</strong><span>Solo la primera vez</span></div>
+            <ol>
+              <li><span class="n">1</span><br>Clic derecho en <b>afkore.zip</b> → <b>Propiedades</b> → marca <b>Desbloquear</b> → <b>Aceptar</b>.</li>
+              <li><span class="n">2</span><br>Clic derecho en <b>afkore.zip</b> → <b>Extraer todo</b>.</li>
+              <li><span class="n">3</span><br>Abre <b>Abrir afkore</b>. Después la tienes en el menú Inicio.</li>
+            </ol>
           </div>
         </div>
-        <p class="pc-only">Estás en el móvil: esto se hace en el PC. Abre este link allí.</p>
       </div>
 
       <div class="demo" aria-hidden="true">
@@ -239,7 +252,6 @@
           </div>
           <div class="stage">
             <div class="bar"><div class="marker"></div></div>
-            <div class="click">clic</div>
             <div class="perfect">PERFECT</div>
           </div>
           <div class="pill"><span class="dot"></span>En marcha<span class="key">F6</span></div>
@@ -250,29 +262,46 @@
 
   <section id="juegos">
     <div class="wrap">
-      <div class="sec-head">
-        <h2>Juegos</h2>
-        <p>Eliges el juego, eliges qué quieres que haga y pulsas F6.</p>
-      </div>
+      <h2>Juegos</h2>
       <div class="games">
-        <article class="game">
-          <img src="img/egg.png" alt="Throw An Egg Into Space">
+        <button class="game" type="button" data-game="egg">
+          <img src="img/egg.png" alt="">
           <div>
-            <span class="tag">Disponible</span>
             <h3>Throw An Egg Into Space</h3>
-            <ul class="modes">
-              <li><strong>Auto Huevo</strong><span>Lanza, clava la barra arriba del todo, pilla los x2 Luck del vuelo y se salta la animación. Una y otra vez.</span></li>
-              <li><strong>Auto Entreno</strong><span>Pilla los x2 morados mientras entrenas.</span></li>
-            </ul>
+            <div class="meta"><span class="tag">Disponible</span><span>Auto Huevo</span><span>Auto Entreno</span></div>
           </div>
-        </article>
-        <div class="soon">
-          <strong>Más juegos próximamente</strong>
-          <span>Van saliendo con las actualizaciones. Si los tienes instalados, te llegan solos.</span>
+          <span class="watch"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z"/></svg>Ver cómo funciona</span>
+        </button>
+        <div class="game soon">
+          <div class="ph">+</div>
+          <div>
+            <h3>Más juegos próximamente</h3>
+            <div class="meta"><span>Te llegan solos con las actualizaciones.</span></div>
+          </div>
         </div>
       </div>
     </div>
   </section>
+
+  <dialog id="dlg-egg" aria-labelledby="dlg-egg-t">
+    <div class="dlg-head">
+      <img src="img/egg.png" alt="">
+      <div><h3 id="dlg-egg-t">Throw An Egg Into Space</h3><span>Así juega afkore por ti</span></div>
+      <button class="close" type="button" aria-label="Cerrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="clips">
+      <div class="clip">
+        <div class="screen"><video src="video/auto-huevo.mp4" muted loop playsinline preload="none"></video><div class="empty">Vídeo próximamente</div></div>
+        <strong>Auto Huevo</strong>
+        <p>Lanza, clava la barra arriba del todo, pilla los x2 Luck del vuelo y se salta la animación. Una y otra vez.</p>
+      </div>
+      <div class="clip">
+        <div class="screen"><video src="video/auto-entreno.mp4" muted loop playsinline preload="none"></video><div class="empty">Vídeo próximamente</div></div>
+        <strong>Auto Entreno</strong>
+        <p>Pilla los x2 morados que salen mientras entrenas.</p>
+      </div>
+    </div>
+  </dialog>
 
   <section>
     <div class="wrap">
@@ -287,7 +316,7 @@
 
   <section id="preguntas">
     <div class="wrap">
-      <div class="sec-head"><h2>Preguntas</h2></div>
+      <h2>Preguntas</h2>
       <div class="faq">
         <div>
           <details>
@@ -295,8 +324,8 @@
             <p>Sí. afkore no inyecta nada ni lee la memoria del juego: solo hace capturas de la pantalla y pulsa el ratón y el teclado, igual que tú. Todo el código está en <a href="https://github.com/WarsXxProgrammer/afkore" target="_blank" rel="noopener">GitHub</a> para quien quiera mirarlo.</p>
           </details>
           <details>
-            <summary>¿Qué hace exactamente el comando?</summary>
-            <p>Descarga afkore de GitHub, lo instala en tu usuario (<code>AppData\Local\Programs\afkore</code>), crea el acceso directo en Inicio y en el escritorio y lo abre. Nada más, y sin pedir permisos de administrador. Lo puedes leer <a href="https://github.com/WarsXxProgrammer/afkore/blob/main/install.ps1" target="_blank" rel="noopener">aquí</a>. Un consejo general: pega comandos solo de gente de la que te fíes.</p>
+            <summary>¿Por qué hay que marcar Desbloquear?</summary>
+            <p>Windows desconfía de cualquier app que bajas con el navegador si no es de una gran empresa. Marcar Desbloquear le dice que te fías de ese archivo, solo de ese. El resto de la seguridad de tu PC sigue igual.</p>
           </details>
           <details>
             <summary>Me sale GREAT en vez de PERFECT</summary>
@@ -321,38 +350,26 @@
             <p>Búscala en el menú Inicio escribiendo «afkore», o usa el acceso directo del escritorio.</p>
           </details>
           <details>
-            <summary>¿Cómo la desinstalo?</summary>
-            <p>Configuración → Aplicaciones → Aplicaciones instaladas → afkore → Desinstalar.</p>
+            <summary>¿Cómo la quito?</summary>
+            <p>Borra la carpeta de afkore y los accesos directos del menú Inicio y del escritorio. No deja nada más.</p>
           </details>
         </div>
       </div>
     </div>
   </section>
 
-  <section id="zip">
-    <div class="wrap zip">
-      <div>
-        <h2>Descarga manual</h2>
-        <p>Si no quieres usar el comando. Son un par de pasos más, porque Windows desconfía de las apps pequeñas que se bajan con el navegador.</p>
-        <a class="btn2" href="https://github.com/WarsXxProgrammer/afkore/raw/descargas/afkore.zip">Descargar afkore.zip <small>32 MB</small></a>
-      </div>
-      <ol>
-        <li><span><b>Antes de abrirlo:</b> clic derecho en <b>afkore.zip</b> → <b>Propiedades</b>.</span></li>
-        <li><span>Abajo del todo, marca <b>Desbloquear</b> y dale a <b>Aceptar</b>. Así Windows sabe que te fías.</span></li>
-        <li><span>Clic derecho → <b>Extraer todo</b>.</span></li>
-        <li><span>Dentro, abre <b>Abrir afkore</b>. La próxima vez la tienes en el menú Inicio.</span></li>
-      </ol>
-    </div>
-  </section>
-
   <section id="creditos">
     <div class="wrap">
-      <div class="sec-head"><h2>Créditos</h2></div>
-      <div class="credit">
-        <img src="img/cyniclar.png" alt="cyniclar_">
-        <div>
-          <div class="who">cyniclar_</div>
-          <div class="role">Creador de afkore</div>
+      <h2>Créditos</h2>
+      <div class="profile">
+        <div class="banner"></div>
+        <div class="profile-body">
+          <img class="avatar" src="img/cyniclar.png" alt="cyniclar_">
+          <div class="name">cyniclar_</div>
+          <div class="handle">Creador de afkore</div>
+          <hr>
+          <div class="lbl">Ha hecho</div>
+          <div class="chips"><span class="chip"><i></i>afkore</span><span class="chip">Auto Huevo</span><span class="chip">Auto Entreno</span></div>
         </div>
       </div>
     </div>
@@ -367,23 +384,32 @@
 </footer>
 
 <script>
-  const btn = document.getElementById("copy"), label = btn.querySelector("span");
-  const text = document.getElementById("cmd").textContent;
-  btn.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(text); }
-    catch {
-      const t = document.createElement("textarea"); t.value = text; document.body.append(t);
-      t.select(); document.execCommand("copy"); t.remove();
-    }
-    btn.classList.add("done"); label.textContent = "Copiado";
-    clearTimeout(btn._t); btn._t = setTimeout(() => { btn.classList.remove("done"); label.textContent = "Copiar"; }, 2200);
-  });
-
   const nav = document.getElementById("nav");
   addEventListener("scroll", () => nav.classList.toggle("scrolled", scrollY > 8), { passive: true });
 
+  // Juegos: al pulsar uno se abre su ventana con los vídeos
+  document.querySelectorAll(".game[data-game]").forEach(card => {
+    const dlg = document.getElementById("dlg-" + card.dataset.game);
+    card.addEventListener("click", () => {
+      dlg.showModal();
+      dlg.querySelectorAll("video").forEach(v => {
+        v.preload = "auto";
+        v.play().catch(() => {});
+      });
+    });
+  });
+  document.querySelectorAll("dialog").forEach(dlg => {
+    dlg.querySelector(".close").addEventListener("click", () => dlg.close());
+    dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
+    dlg.addEventListener("close", () => dlg.querySelectorAll("video").forEach(v => v.pause()));
+    dlg.querySelectorAll("video").forEach(v => v.addEventListener("error", () => v.parentElement.classList.add("missing")));
+  });
+
   fetch("https://raw.githubusercontent.com/WarsXxProgrammer/afkore/main/version.json", { cache: "no-store" })
-    .then(r => r.json()).then(v => { document.getElementById("ver").textContent = "v" + v.version; }).catch(() => {});
+    .then(r => r.json()).then(v => {
+      document.getElementById("ver").textContent = "v" + v.version;
+      document.getElementById("ver-dl").textContent = "Versión " + v.version;
+    }).catch(() => {});
 </script>
 </body>
 </html>

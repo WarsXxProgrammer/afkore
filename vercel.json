@@ -1,6 +1,7 @@
 {
   "rewrites": [
     { "source": "/", "destination": "/web/index.html" },
-    { "source": "/img/:file", "destination": "/web/img/:file" }
+    { "source": "/img/:file", "destination": "/web/img/:file" },
+    { "source": "/video/:file", "destination": "/web/video/:file" }
   ]
 }
