@@ -277,6 +277,7 @@ class App:
         self.logs = deque(maxlen=60)
         self.last_hint, self.last_why, self.was_running = None, None, False
         self.docked, self.dock_state, self.dock_t, self.dock_fail = False, "search", 0.0, 0
+        self._drag_pos = None
         self.f11_t = 0.0
         self.t_start, self.run_secs = None, 0.0
         self.stat_seen, self.save_t = {}, 0.0
@@ -284,7 +285,7 @@ class App:
         threading.Thread(target=lambda: setattr(self, "upd_info", update.check()), daemon=True).start()
         threading.Thread(target=ensure_shortcuts, args=(self.cfg,), daemon=True).start()
 
-        # Recuadro donde vive Roblox (Roblox pasa a ser parte de esta ventana)
+        # Recuadro de Roblox: mientras no está, dice qué hacer; luego es un hueco por el que se ve Roblox
         self.host = tk.Frame(r, bg=HOLE, width=RW, height=RH, highlightthickness=0, bd=0)
         self.ph1 = tk.Label(self.host, text="", bg=HOLE, fg=TXT, font=(FD, 14, "bold"))
         self.ph2 = tk.Label(self.host, text="", bg=HOLE, fg=TXT2, font=(FT, 9), wraplength=RW - 120,
@@ -292,9 +293,7 @@ class App:
         for w in (self.ph1, self.ph2):
             w.bind("<Button-1>", lambda e: self._fix_fullscreen(force=True))
         self._win32()
-        self.host.update_idletasks()
-        self.host_hwnd = self.host.winfo_id()
-        dock.clip_children(self.host_hwnd)
+        r.bind("<FocusIn>", lambda e: self._roblox_below())
         self.picker()
         self.tick()
         r.mainloop()
@@ -313,20 +312,37 @@ class App:
         self.c.configure(width=w, height=h)
 
     def _minimize(self):
-        user32.ShowWindow(self.hwnd, 6)
+        if self.docked:
+            self.dock.minimize()   # afkore se minimiza con Roblox: son una pieza
+        else:
+            user32.ShowWindow(self.hwnd, 6)
+
+    def _pos(self):
+        l, t, _, _ = dock.window_rect(self.hwnd)
+        return l, t
+
+    def _move_to(self, x, y):
+        """Mueve afkore (y Roblox con ella si está unido) a x, y."""
+        if self.view == "main" and self.docked:
+            hx, hy = self.L["hole"][:2]
+            self.dock.move_both(x, y, x + hx, y + hy)
+        else:
+            user32.SetWindowPos(self.hwnd, None, x, y, 0, 0, 0x1 | 0x4 | 0x10)
 
     def _drag_start(self, e):
-        self._drag = (e.x_root - self.root.winfo_x(), e.y_root - self.root.winfo_y())
+        x, y = self._pos()
+        self._drag = (e.x_root - x, e.y_root - y)
+        self._drag_pos = None
 
     def _drag_move(self, e):
         x, y = e.x_root - self._drag[0], e.y_root - self._drag[1]
         self._drag_pos = (x, y)
-        self.root.geometry(f"+{x}+{y}")
+        self._move_to(x, y)
 
     def _drag_end(self, e):
         if self.view != "main":
             return
-        x, y = getattr(self, "_drag_pos", None) or (self.root.winfo_x(), self.root.winfo_y())
+        x, y = self._drag_pos or self._pos()
         self._drag_pos = None
         L = self.L
         _, work = dock.monitor(x + L["W"] // 2, y + 20)
@@ -335,11 +351,14 @@ class App:
             self.kind = kind
             self.L = L = layout(kind)
         # Que quepa entera en la pantalla en la que la sueltas (Roblox no puede quedar partido).
-        x = max(work[0], min(x, work[2] - L["W"]))
-        y = max(work[1], min(y, work[3] - L["H"]))
-        self.cfg["window"] = {"x": x, "y": y}
+        cx = max(work[0], min(x, work[2] - L["W"]))
+        cy = max(work[1], min(y, work[3] - L["H"]))
+        self.cfg["window"] = {"x": cx, "y": cy}
         core.save_config(self.cfg)
-        self.build(x, y)
+        if kind != getattr(self, "_built_kind", None):
+            self.build(cx, cy)
+        elif (cx, cy) != (x, y):
+            self._move_to(cx, cy)
 
     def _hoverable(self, items, on_enter, on_leave, on_click, right=None):
         for it in items:
@@ -401,7 +420,6 @@ class App:
         """Ventana pequeña, encima de todo, para elegir el juego."""
         self.view, self.sel = "picker", None
         self._undock()
-        self.host.place_forget()
         c = self.c
         c.delete("all")
         n = len(self.games)
@@ -423,7 +441,7 @@ class App:
                         lambda: (c.itemconfigure(bg, fill=BG), c.itemconfigure(gl, fill=TXT2)), self._quit)
 
         c.create_text(22, 78, text="Elige un juego", fill=TXT, font=(FD, 19, "bold"), anchor="w")
-        c.create_text(22, 104, text="Roblox se meterá dentro de afkore. Ábrelo antes o después.", fill=TXT2,
+        c.create_text(22, 104, text="Roblox se unirá a afkore. Ábrelo antes o después.", fill=TXT2,
                       font=(FT, 9), anchor="w")
         y = 128
         for g in self.games:
@@ -479,7 +497,7 @@ class App:
             return
         L, g, c = self.L, self.sel, self.c
         if x is None:
-            x, y = self.root.winfo_x(), self.root.winfo_y()
+            x, y = self._pos()
         W, H = L["W"], L["H"]
         c.delete("all")
         self.hover = {}
@@ -507,14 +525,16 @@ class App:
         # Recuadro de Roblox
         hx0, hy0, hx1, hy1 = L["hole"]
         c.create_rectangle(hx0 - 1, hy0 - 1, hx1, hy1, outline=LINE, fill=HOLE)
-        self.host.place(x=hx0, y=hy0, width=RW, height=RH)
-        self.host.lift()
+        self._built_kind = self.kind
 
         self._panel()
         self._bottom()
         self._paint_btn()
         self.root.update_idletasks()
         self.hwnd = user32.GetParent(self.root.winfo_id())
+        if self.docked:
+            self.dock.place(x + hx0, y + hy0)
+        self._ph_key = None
         self._placeholder()
         self.dock_t = 0.0
 
@@ -767,9 +787,9 @@ class App:
             if self.wizard_on:
                 return
             if not self.docked:
-                self.log("Primero tiene que estar Roblox dentro de afkore", WARN)
+                self.log("Primero tiene que estar Roblox unido a afkore", WARN)
                 return
-            core.TARGET.hwnd, core.TARGET.top = self.dock.hwnd, self.hwnd
+            core.TARGET.hwnd, core.TARGET.top = self.dock.hwnd, None
             self.last_hint = self.last_why = None
             self.runner.start(g)
             self.t_start = time.perf_counter()
@@ -846,22 +866,36 @@ class App:
 
     # ---------------------------------------------------------- Roblox
     def _placeholder(self):
-        """Texto del recuadro mientras Roblox no está dentro."""
-        if self.view != "main" or self.docked:
-            for w in (self.ph1, self.ph2):
-                w.place_forget()
-            return
-        if self.dock_state == "fullscreen":
-            t1, t2 = "Roblox está en pantalla completa", "Pulsa F11 en Roblox o haz clic aquí y lo hago yo."
-        elif self.dock_state == "fail" or (self.dock_state == "wait" and self.dock_fail > 8):
-            t1, t2 = "No pude meter Roblox aquí", "Ciérralo y vuelve a abrirlo."
+        """Recuadro de Roblox: hueco si Roblox está unido; si no, un texto que dice qué hacer."""
+        main = self.view == "main"
+        if main and self.docked:
+            key = ("hole", self.kind)
+        elif not main:
+            key = ("none",)
+        elif self.dock_state == "fullscreen":
+            key = ("txt", "Roblox está en pantalla completa", "Pulsa F11 en Roblox o haz clic aquí y lo hago yo.")
+        elif self.dock_state == "wait" and self.dock_fail > 8:
+            key = ("txt", "Roblox no se deja colocar", "Ciérralo y vuelve a abrirlo.")
         else:
-            t1, t2 = "Abre Roblox", f"Entra en {self.sel.name} y aparecerá aquí dentro."
-        if self.ph1.cget("text") != t1 or not self.ph1.winfo_ismapped():
-            self.ph1.configure(text=t1)
-            self.ph2.configure(text=t2)
-            self.ph1.place(relx=0.5, rely=0.5, y=-14, anchor="center")
-            self.ph2.place(relx=0.5, rely=0.5, y=14, anchor="center")
+            key = ("txt", "Abre Roblox", f"Entra en {self.sel.name} y se unirá aquí solo.")
+        if key == getattr(self, "_ph_key", None):
+            return
+        self._ph_key = key
+        if key[0] == "hole":
+            self.host.place_forget()
+            dock.set_hole(self.hwnd, self.L["W"], self.L["H"], self.L["hole"])
+            return
+        dock.set_hole(self.hwnd, 0, 0, None)
+        if key[0] == "none":
+            self.host.place_forget()
+            return
+        hx0, hy0 = self.L["hole"][:2]
+        self.host.place(x=hx0, y=hy0, width=RW, height=RH)
+        self.host.lift()
+        self.ph1.configure(text=key[1])
+        self.ph2.configure(text=key[2])
+        self.ph1.place(relx=0.5, rely=0.5, y=-14, anchor="center")
+        self.ph2.place(relx=0.5, rely=0.5, y=14, anchor="center")
 
     def _undock(self):
         if self.runner.running:
@@ -869,6 +903,15 @@ class App:
         core.TARGET.hwnd = core.TARGET.top = None
         self.dock.detach()
         self.docked = False
+        self._ph_key = None
+        try:
+            dock.set_hole(self.hwnd, 0, 0, None)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _roblox_below(self):
+        if self.view == "main" and self.docked:
+            self.dock.below(self.hwnd)
 
     def _fix_fullscreen(self, force=False):
         """Roblox en pantalla completa no se puede pegar: F11 lo pasa a ventana."""
@@ -883,42 +926,50 @@ class App:
             self.log("Quitando la pantalla completa de Roblox (F11)")
 
     def _dock_tick(self, now):
-        if self.view != "main" or self.wizard_on or user32.IsIconic(self.hwnd):
+        if self.view != "main" or self.wizard_on or self._drag_pos is not None:
             return
-        if now - self.dock_t < (0.5 if self.docked else 0.6):
+        if self.docked and self.dock.hwnd and user32.IsIconic(self.dock.hwnd):
+            return  # Roblox minimizado: afkore va escondida con él
+        if user32.IsIconic(self.hwnd):
+            return
+        hx, hy = self.L["hole"][:2]
+        x, y = self._pos()
+        if self.docked:
+            if self.dock.ok(x + hx, y + hy):
+                return
+            corner = self.dock.moved()
+            if corner:  # Roblox se ha movido él solo (Win+flechas...): afkore va detrás
+                self._move_to(corner[0] - hx, corner[1] - hy)
+                return
+        if now - self.dock_t < 0.5:
             return
         self.dock_t = now
-        if self.docked and self.dock.ok():
-            return
-        res = self.dock.attach(self.host_hwnd, RW, RH)
+        res = self.dock.attach(self.hwnd, x + hx, y + hy, RW, RH)
         was = self.docked
         if res == "ok":
             self.docked, self.dock_fail = True, 0
-            core.TARGET.hwnd, core.TARGET.top = self.dock.hwnd, self.hwnd
+            core.TARGET.hwnd, core.TARGET.top = self.dock.hwnd, None
             self.dock_state = "docked"
             if not was:
                 self._placeholder()
-                self.log("Roblox dentro de afkore", OK)
+                self._roblox_below()
+                self.log("Roblox unido a afkore", OK)
                 self._paint_btn()
             return
         if was:
             self.docked = False
-            core.TARGET.hwnd = core.TARGET.top = None
+            core.TARGET.hwnd = None
             self._paint_btn()
+            self._placeholder()
         if res == "none":
-            if self.dock_state not in ("search",):
+            if self.dock_state != "search":
                 self.log("Roblox se ha cerrado", WARN)
-                self.dock.detach()
             self.dock_state = "search"
         elif res == "fullscreen":
             if self.dock_state != "fullscreen":
                 self.dock_state = "fullscreen"
                 self.log("Roblox está en pantalla completa", WARN)
             self._fix_fullscreen()
-        elif res == "fail":
-            if self.dock_state != "fail":
-                self.log("Windows no dejó meter Roblox en afkore", WARN)
-            self.dock_state = "fail"
         else:
             self.dock_fail += 1
             self.dock_state = "wait"
@@ -935,7 +986,8 @@ class App:
         if self.view == "main":
             self._dock_tick(now)
             self._tick_main(now)
-        delay = 33 if self.view == "main" and not user32.IsIconic(self.hwnd) else 120
+        hidden = user32.IsIconic(self.hwnd) or (self.docked and self.dock.hwnd and user32.IsIconic(self.dock.hwnd))
+        delay = 33 if self.view == "main" and not hidden else 120
         self.root.after(delay, self.tick)
 
     def _tick_main(self, now):
@@ -967,7 +1019,7 @@ class App:
         # Estado
         paused = run and self.runner.paused
         if not self.docked and not run:
-            phase, col, hint = "Esperando a Roblox", TXT3, "Cuando Roblox esté dentro, pulsa Iniciar o F6."
+            phase, col, hint = "Esperando a Roblox", TXT3, "Cuando Roblox esté unido, pulsa Iniciar o F6."
         elif not run:
             phase, col, hint = "Listo", TXT2, "Pulsa Iniciar o F6. Puedes seguir usando el PC."
         elif paused:
