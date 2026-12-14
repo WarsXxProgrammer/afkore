@@ -517,6 +517,13 @@ class App:
         if x is None:
             x, y = self._pos()
         W, H = L["W"], L["H"]
+        ed = getattr(self, "_editing", None)
+        if ed is not None:  # un número a medio escribir: se descarta
+            self._editing = None
+            try:
+                ed.destroy()
+            except tk.TclError:
+                pass
         c.delete("all")
         self.hover = {}
         self._place(W, H, x, y)
@@ -621,14 +628,16 @@ class App:
             vy = zy + 30
             c.create_text(ox, vy + 6, text="AUTO VENDER", fill=TXT3, font=(FT, 8, "bold"), anchor="w")
             bx = ox + ow - 130
-            self._button(bx, vy - 6, 26, 24, G_MINUS, lambda: self._sell_every(-1), font=(FI, 8))
-            self.sell_t = c.create_text(bx + 65, vy + 6, text="", fill=TXT, font=(FT, 9, "bold"))
-            self._button(bx + 104, vy - 6, 26, 24, G_PLUS, lambda: self._sell_every(1), font=(FI, 8))
+            self._button(bx, vy - 6, 26, 24, G_MINUS, lambda: self._sell_every(-5), font=(FI, 8))
+            self.sell_t = self._num_field(bx + 30, vy - 6, 70, lambda: self.sel.cfg.get("sell_every", 0), 0, 500,
+                                          self._sell_every_set)
+            self._button(bx + 104, vy - 6, 26, 24, G_PLUS, lambda: self._sell_every(5), font=(FI, 8))
             qy = vy + 30
             c.create_text(ox, qy + 6, text="SE QUEDAN", fill=TXT3, font=(FT, 8, "bold"), anchor="w")
             self._button(ox + 74, qy - 6, 58, 24, "Probar", self._sell_test, font=(FT, 8, "bold"))
             self._button(bx, qy - 6, 26, 24, G_MINUS, lambda: self._sell_keep(-1), font=(FI, 8))
-            self.keep_t = c.create_text(bx + 65, qy + 6, text="", fill=TXT, font=(FT, 9, "bold"))
+            self.keep_t = self._num_field(bx + 30, qy - 6, 70, lambda: self.sel.cfg.get("sell_keep", 5), 0, 12,
+                                          self._sell_keep_set)
             self._button(bx + 104, qy - 6, 26, 24, G_PLUS, lambda: self._sell_keep(1), font=(FI, 8))
             self._sell_every(0)
             self._sell_keep(0)
@@ -778,28 +787,74 @@ class App:
             self.log("Ajuste: positivo = clic más tarde, negativo = antes")
             core.save_config(self.cfg)
 
+    def _num_field(self, x, y, w, get, lo, hi, setter):
+        """Número que se puede escribir: clic encima, escribe y Enter."""
+        c = self.c
+        bg = c.create_image(x, y, image=rr(w, 24, 6, CARD, outline=LINE), anchor="nw")
+        t = c.create_text(x + w // 2, y + 12, text="", fill=TXT, font=(FT, 9, "bold"))
+
+        def edit():
+            if getattr(self, "_editing", None):
+                return
+            e = tk.Entry(c, width=5, justify="center", bg=CARD_HI, fg=TXT, insertbackground=TXT, relief="flat",
+                         font=(FT, 10, "bold"), highlightthickness=1, highlightcolor=ACC, highlightbackground=ACC)
+            e.insert(0, str(get()))
+            win = c.create_window(x + w // 2, y + 12, window=e, width=w - 4, height=22)
+            self._editing = e
+            done = {"v": False}
+
+            def finish(save):
+                if done["v"]:
+                    return
+                done["v"] = True
+                try:
+                    txt = e.get().strip()
+                    c.delete(win)
+                    e.destroy()
+                except tk.TclError:  # la ventana se rehízo mientras escribías
+                    return
+                if self._editing is e:
+                    self._editing = None
+                if save:
+                    try:
+                        v = int(txt)
+                    except ValueError:
+                        self.log(f"Escribe un número del {lo} al {hi}", WARN)
+                        return
+                    setter(max(lo, min(hi, v)), True)
+
+            e.bind("<Return>", lambda ev: finish(True))
+            e.bind("<KP_Enter>", lambda ev: finish(True))
+            e.bind("<Escape>", lambda ev: finish(False))
+            e.bind("<FocusOut>", lambda ev: finish(True))
+            e.focus_force()
+            e.select_range(0, "end")
+
+        self._hoverable((bg, t), lambda: c.itemconfigure(bg, image=rr(w, 24, 6, CARD_HI, outline=ACC)),
+                        lambda: c.itemconfigure(bg, image=rr(w, 24, 6, CARD, outline=LINE)), edit)
+        return t
+
     def _sell_every(self, d):
-        from afkore.games.egg_space import SELL_EVERY
+        self._sell_every_set(max(0, min(500, int(self.sel.cfg.get("sell_every", 0)) + d)), bool(d))
+
+    def _sell_every_set(self, v, changed=True):
         g = self.sel
-        cur = g.cfg.get("sell_every", 0)
-        i = min(range(len(SELL_EVERY)), key=lambda j: abs(SELL_EVERY[j] - cur))
-        i = max(0, min(len(SELL_EVERY) - 1, i + d))
-        g.cfg["sell_every"] = SELL_EVERY[i]
-        v = SELL_EVERY[i]
-        self.c.itemconfigure(self.sell_t, text=f"cada {v} tiros" if v else "No")
-        if d:
+        g.cfg["sell_every"] = v
+        self.c.itemconfigure(self.sell_t, text=f"{v} tiros" if v else "No")
+        if changed:
             g._sell_off = False
             self.log(f"Auto vender cada {v} tiros" if v else "Auto vender apagado")
             core.save_config(self.cfg)
 
     def _sell_keep(self, d):
-        from afkore.games.egg_space import SELL_KEEP_MAX
+        self._sell_keep_set(max(0, min(12, int(self.sel.cfg.get("sell_keep", 5)) + d)), bool(d))
+
+    def _sell_keep_set(self, v, changed=True):
         g = self.sel
-        v = max(0, min(SELL_KEEP_MAX, int(g.cfg.get("sell_keep", 5)) + d))
         g.cfg["sell_keep"] = v
-        self.c.itemconfigure(self.keep_t, text=f"las {v} mejores" if v else "ninguna")
-        if d:
-            self.log(f"Al vender se quedan las {v} primeras con orden BEST $/s")
+        self.c.itemconfigure(self.keep_t, text=f"{v} mejores" if v else "ninguna")
+        if changed:
+            self.log(f"Al vender se quedan las {v} primeras (orden BEST $/s)")
             core.save_config(self.cfg)
 
     def _sell_test(self):

@@ -1,1 +1,1 @@
-{"version": "1.15", "notes": "Nuevo: Auto vender. Elige cada cuántos tiros vende y cuántas mascotas buenas se quedan (orden BEST $/s). Con Probar lo hace todo sin vender nada."}
+{"version": "1.16", "notes": "Auto vender: pulsa el número y escribe el que quieras (cada 1 a 500 tiros; se quedan de 0 a 12)."}
