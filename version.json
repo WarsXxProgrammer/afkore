@@ -1,1 +1,1 @@
-{"version": "1.17", "notes": "Auto vender más seguro: comprueba que cada botón está antes de pulsarlo y reintenta unos segundos. Si no va, sigue tirando y lo vuelve a probar en el siguiente tiro."}
+{"version": "1.18", "notes": "Auto vender más lento y seguro: espera a que cada botón se vea de verdad (sin anuncios encima), pulsa con calma y espera a que haga efecto. Lee el orden del inventario y cierra lo que se quedara abierto."}
