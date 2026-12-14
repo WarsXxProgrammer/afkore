@@ -71,30 +71,40 @@ DS = 4
 
 
 def find_luck_popup(f, scale=None):
-    """Pop-up "x2 LUCK": píldora verde con aro rojo encima. -> (x, y) | None"""
+    """Pop-up "x2 LUCK": regalo (rojo y amarillo) en un disco azul claro, con la
+    píldora verde "x2 LUCK" debajo. Se exigen los tres colores del icono encima
+    de la píldora, así no confunde la hierba, el "100x LUCK" ni los huevos al
+    abrirse, y funciona con cualquier fondo (también el cielo blanco del final).
+    -> (x, y) | None"""
     H, W = f.shape[:2]
     sx = sy = scale if scale else min(W / REF_W, H / REF_H)
     DS = max(1, min(4, round(4 * sx)))  # en ventanas pequeñas se mira con más detalle
     small = f[::DS, ::DS]
     h, s, v = hsv(small)
     green = (h > 110) & (h < 140) & (s > 0.45) & (s < 0.8) & (v > 0.6) & (v < 0.93)
-    red = ((h < 14) | (h > 348)) & (s > 0.6) & (v > 0.75)
+    red = ((h < 14) | (h > 348)) & (s > 0.6) & (v > 0.6)
+    yel = (h > 36) & (h < 60) & (s > 0.55) & (v > 0.75)
+    blu = (h > 180) & (h < 220) & (s > 0.12) & (s < 0.7) & (v > 0.75)
     best = None
     for y0, x0, y1, x1, _ in blobs(green):
-        w, hh = (x1 - x0) * DS, (y1 - y0) * DS
-        if w < 90 * sx or w > 420 * sx or hh < 24 * sy or w / max(hh, 1) < 1.8:
+        w, hh = x1 - x0, y1 - y0
+        if w * DS < 40 * sx or w * DS > 420 * sx or hh * DS < 12 * sy or w / max(hh, 1) < 1.8:
             continue
-        ry0 = max(0, y0 - int(300 * sy / DS))
-        rx0 = max(0, x0 - int(70 * sx / DS))
-        rx1 = min(red.shape[1], x1 + int(70 * sx / DS))
-        region = red[ry0:y0 + 2, rx0:rx1]
-        cnt = int(region.sum())
-        if cnt < 60 * sx * sy:
+        ry0 = max(0, y0 - int(1.3 * w))
+        rx0 = max(0, x0 - int(0.15 * w))
+        rx1 = min(h.shape[1], x1 + int(0.15 * w))
+        A = float(w * w)
+        rr = red[ry0:y0 + 1, rx0:rx1]
+        nr = rr.sum() / A
+        ny = yel[ry0:y0 + 1, rx0:rx1].sum() / A
+        nb = blu[ry0:y0 + 1, rx0:rx1].sum() / A
+        if nr < 0.06 or ny < 0.08 or nb < 0.07:
             continue
-        ys, xs = np.nonzero(region)
+        ys, xs = np.nonzero(rr)
         pos = (int((xs.mean() + rx0) * DS), int((ys.mean() + ry0) * DS))
-        if best is None or cnt > best[2]:
-            best = (*pos, cnt)
+        sc = nr + ny + nb
+        if best is None or sc > best[2]:
+            best = (*pos, sc)
     return None if best is None else best[:2]
 
 
@@ -179,9 +189,13 @@ def flight_line(f):
     H, W = f.shape[:2]
     y0, y1 = int(H * 0.15), int(H * 0.74)
     x0, x1 = int(W * 0.03), int(W * 0.97)
-    w = (f[y0:y1:4, x0:x1:4, :3].min(axis=2) > 225).mean(axis=1)
-    for r in np.nonzero(w > 0.8)[0]:
-        if 3 <= r < len(w) - 3 and w[r - 3] < 0.4 and w[r + 3] < 0.4:
+    mn = f[y0:y1:2, x0:x1:4, :3].min(axis=2)
+    w = (mn > 225).mean(axis=1)
+    p = (mn >= 250).mean(axis=1)  # blanco puro: en el cielo blanco del final la línea solo se ve así
+    for r in range(2, len(w) - 2):
+        if w[r] > 0.8 and w[r - 2] < 0.4 and w[r + 2] < 0.4:
+            return True
+        if p[r] > 0.6 and p[r - 2] < 0.25 and p[r + 2] < 0.25:
             return True
     return False
 
@@ -773,6 +787,9 @@ class EggSpace:
             self._flying, self._line_t = True, now
             return
         if now - self._t > 2 and self._find_throw(f):
+            return
+        # En algunos fondos (cielo blanco) el vuelo no se distingue: los x2 se buscan igual.
+        if self._popup(find_luck_popup, f, now):
             return
         if now - self._skip_t > 0.3:
             core.move_to(*self.skip_pt)
