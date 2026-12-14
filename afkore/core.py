@@ -192,7 +192,7 @@ def force_foreground(hwnd):
     me = k32.GetCurrentThreadId()
     other = user32.GetWindowThreadProcessId(fg, None) if fg else 0
     attached = bool(other) and other != me and user32.AttachThreadInput(me, other, True)
-    _send(_mouse(0x1, 0, 0))  # entrada propia: Windows deja cambiar la ventana activa
+    _send(_mouse(0x1, 1, 0), _mouse(0x1, -1, 0))  # entrada propia (un movimiento de verdad): Windows deja cambiar la ventana activa
     user32.BringWindowToTop(hwnd)
     user32.SetForegroundWindow(hwnd)
     if attached:

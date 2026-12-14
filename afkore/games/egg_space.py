@@ -369,6 +369,117 @@ class Bar:
         return n >= len(self.rb_rows) * 0.6
 
 
+# ============================================================ auto vender
+# Medidas tomadas con la ventana de Roblox de afkore (720x540). Si es otra, se escalan.
+SELL_REF = (720, 540)
+S_PETS = (674, 268)        # botón Pets (derecha)
+S_EQUIP = (559, 424)       # "Equip Best" del panel My Pets
+S_PANEL_X = (466, 320)     # pestaña ">" que cierra el panel My Pets
+S_BAG = (238, 33)          # mochila: abre y cierra el inventario
+S_SORT = (520, 133)        # "SORT: ..." (cada clic cambia el orden)
+S_TOP = (375, 135)         # SELL / CANCEL
+S_LEFT = (102, 430)        # SELECT ALL / CLEAR
+S_SELLN = (520, 430)       # "SELL N PETS"
+S_PARK = (420, 95)         # sitio sin botones: aquí se deja el ratón para que no salgan fichas de mascotas
+R_PANEL = (485, 142, 705, 166)
+R_EQUIP = (495, 412, 625, 436)
+R_TOP = (330, 125, 425, 146)
+R_LEFT = (25, 418, 185, 444)
+R_SELLN = (470, 418, 600, 444)
+R_SORT = (448, 124, 566, 144)
+TILE_X0, TILE_DX, TILE_Y0, TILE_DY, TILE_W, TILE_H = 7, 117.6, 171, 109, 103, 97
+SELL_EVERY = (0, 25, 50, 75, 100, 150, 200, 300, 400, 500)
+SELL_KEEP_MAX = 12          # dos filas: las que se ven sin desplazar
+
+
+class SellAbort(Exception):
+    pass
+
+
+def _box(f, box):
+    H, W = f.shape[:2]
+    kx, ky = W / SELL_REF[0], H / SELL_REF[1]
+    x0, y0, x1, y1 = box
+    return f[int(y0 * ky):int(y1 * ky), int(x0 * kx):int(x1 * kx)]
+
+
+def _colors(reg):
+    h, s, v = hsv(reg)
+    return {
+        "mag": float(((h > 285) & (h < 325) & (s > 0.4) & (v > 0.6)).mean()),
+        "red": float((((h < 12) | (h > 345)) & (s > 0.6) & (v > 0.6)).mean()),
+        "gray": float(((s < 0.15) & (v > 0.45) & (v < 0.95)).mean()),
+        "blue": float(((h > 190) & (h < 220) & (s > 0.5) & (v > 0.6)).mean()),
+        "yel": float(((h > 35) & (h < 55) & (s > 0.5) & (v > 0.7)).mean()),
+    }
+
+
+def ui_panel_open(f):
+    """Panel "My Pets" abierto (cabecera morada y botón Equip Best)."""
+    return _colors(_box(f, R_PANEL))["mag"] > 0.3 and _colors(_box(f, R_EQUIP))["yel"] > 0.4
+
+
+def ui_inventory(f):
+    """Inventario abierto y en modo normal (botón SELL rojo arriba)."""
+    return _colors(_box(f, R_TOP))["red"] > 0.45
+
+
+def ui_sell_mode(f):
+    """Modo vender: CANCEL gris arriba y abajo SELECT ALL (azul) o CLEAR (gris)."""
+    left = _colors(_box(f, R_LEFT))
+    return _colors(_box(f, R_TOP))["gray"] > 0.35 and (left["blue"] > 0.3 or left["gray"] > 0.4)
+
+
+def ui_sell_ready(f):
+    """Hay mascotas marcadas: botón rojo "SELL N PETS" abajo."""
+    return _colors(_box(f, R_SELLN))["red"] > 0.4
+
+
+def ui_all_selected(f):
+    """SELECT ALL pulsado: abajo pone CLEAR (gris) y el botón de vender está en rojo."""
+    return _colors(_box(f, R_LEFT))["gray"] > 0.4 and ui_sell_ready(f)
+
+
+def tile_box(k):
+    c, r = k % 6, k // 6
+    x0, y0 = TILE_X0 + TILE_DX * c, TILE_Y0 + TILE_DY * r
+    return x0, y0, x0 + TILE_W, y0 + TILE_H
+
+
+def tile_point(k):
+    """Dónde pulsar una casilla: arriba a la izquierda (lejos de la "x" y del botón Pets)."""
+    x0, y0, _, _ = tile_box(k)
+    return x0 + 28, y0 + 34
+
+
+def tile_selected(f, k):
+    """Casilla marcada para vender: borde izquierdo rojo."""
+    x0, y0, _, y1 = tile_box(k)
+    return _colors(_box(f, (x0, y0 + 18, x0 + 6, y1 - 18)))["red"] > 0.6
+
+
+_SORT_TPL = None
+
+
+def ui_sort_best(f):
+    """¿El orden es "BEST $/s"? (compara la forma de las letras blancas)."""
+    global _SORT_TPL
+    if _SORT_TPL is None:
+        _SORT_TPL = np.load(core.ASSETS / "egg_sort_best.npy")
+    H, W = f.shape[:2]
+    reg = _box(f, R_SORT)[..., :3].min(axis=2) > 200
+    t = _SORT_TPL
+    if reg.shape != t.shape:
+        from PIL import Image
+        reg = np.asarray(Image.fromarray(reg.astype(np.uint8) * 255).resize((t.shape[1], t.shape[0]))) > 127
+    best = 0.0
+    for dy in (-2, -1, 0, 1, 2):
+        for dx in (-2, -1, 0, 1, 2):
+            m = np.roll(np.roll(reg, dy, 0), dx, 1)
+            best = max(best, (t & m).sum() / max(1, (t | m).sum()))
+    return best > 0.7
+
+
 # ================================================================= juego
 class EggSpace:
     id = "egg_space"
@@ -381,10 +492,10 @@ class EggSpace:
         ("train", "Auto Entreno", "Pulsa los x2 morados al entrenar"),
     ]
     defaults = {"mode": "egg", "bar_offset_ms": 0, "click_hold_ms": 10, "throw_threshold": 0.82, "lag_ms": 20.0,
-                "zones": None}
+                "zones": None, "sell_every": 0, "sell_keep": 5, "sell_since": 0}
 
     PHASES = {"button": "Buscando THROW", "wait_bar": "Esperando la barra", "bar": "Apuntando a la cima",
-              "flight": "En vuelo", "hatch": "Saltando animación", "train": "Entrenando"}
+              "flight": "En vuelo", "hatch": "Saltando animación", "train": "Entrenando", "sell": "Vendiendo mascotas"}
 
     def __init__(self, cfg):
         self.cfg = cfg
@@ -396,6 +507,9 @@ class EggSpace:
         self.phase, self.hint, self.warn = "idle", "Pulsa Iniciar o F6", False
         self.btn_sim = 0.0
         self._geo = None
+        self.sell_test = False   # "Probar": hace todo menos el último clic
+        self._seller = None
+        self._sell_off = False   # se apaga si algo sale raro al vender
 
     # ------------------------------------------------------------ util
     def toast(self, text):
@@ -574,6 +688,9 @@ class EggSpace:
             self._seen += 1
             if self._seen >= 3:
                 self._seen = 0
+                if self._sell_due(f):
+                    self._start_sell()
+                    return
                 core.move_to(*self.bar.center)  # cursor sobre la barra, lejos de CANCEL
                 core.tap_key(SC_E)
                 self._set("wait_bar", "E pulsada, esperando la barra")
@@ -836,5 +953,159 @@ class EggSpace:
         self._report()
         self._seen = 0
         self.stats["throws"] += 1
+        self.cfg["sell_since"] = self.cfg.get("sell_since", 0) + 1
         self.emit("pulse", "throws")
         self._set("button", "Siguiente lanzamiento")
+
+
+    # ------------------------------------------------------ auto vender
+    def _sell_due(self, f):
+        if self.sell_test:
+            return True
+        every = self.cfg.get("sell_every", 0)
+        return bool(every) and not self._sell_off and self.cfg.get("sell_since", 0) >= every
+
+    def _start_sell(self):
+        self._seller = self._sell_flow(self.sell_test)
+        self._set("sell", "Auto vender: empezando")
+        next(self._seller)
+
+    def _s_sell(self, f, now):
+        core.hold(2.0)
+        try:
+            self._seller.send(f)
+        except StopIteration:
+            self._seller = None
+            self._set("button", self.hint if self.warn else "Siguiente lanzamiento", self.warn)
+
+    def _tap(self, f, x, y):
+        H, W = f.shape[:2]
+        X, Y = int(x * W / SELL_REF[0]), int(y * H / SELL_REF[1])
+        core.hold(3.0)
+        # Roblox solo hace caso al clic si el ratón "entra" en el botón y se queda un momento.
+        core.move_to(X - 6, Y + 4)
+        time.sleep(0.1)
+        core.move_to(X, Y)
+        time.sleep(0.22)
+        core.click(60)
+
+    def _park(self, f):
+        """Ratón a un sitio vacío: si se queda encima de una mascota sale su ficha y tapa
+        los bordes de las de al lado (y parecerían desmarcadas)."""
+        H, W = f.shape[:2]
+        core.hold(3.0)
+        core.move_to(int(S_PARK[0] * W / SELL_REF[0]), int(S_PARK[1] * H / SELL_REF[1]))
+
+    def _wait(self, cond, secs, msg):
+        end = time.perf_counter() + secs
+        while True:
+            f = yield
+            if cond(f):
+                return f
+            if time.perf_counter() > end:
+                raise SellAbort(msg)
+
+    def _pause(self, secs):
+        end = time.perf_counter() + secs
+        f = yield
+        while time.perf_counter() < end:
+            f = yield
+        return f
+
+    def _sell_flow(self, test):
+        """Pets -> Equip Best -> inventario -> orden BEST $/s -> SELL -> SELECT ALL ->
+        desmarcar las primeras -> vender. Cada paso se comprueba en pantalla; si algo no
+        cuadra se cancela todo sin vender."""
+        f = yield
+        keep = max(0, min(SELL_KEEP_MAX, int(self.cfg.get("sell_keep", 5))))
+        H, W = f.shape[:2]
+        sold = False
+        try:
+            if abs(W - SELL_REF[0]) > 8 or abs(H - SELL_REF[1]) > 8:
+                raise SellAbort("Auto vender solo funciona con Roblox unido a afkore")
+            if ui_inventory(f) or ui_sell_mode(f):
+                raise SellAbort("El inventario ya estaba abierto")
+            self.hint = "Auto vender: abriendo Pets"
+            # Con el panel ya abierto NO se pulsa Pets: ahí cae el botón SELL de una mascota del corral.
+            if not ui_panel_open(f):
+                self._tap(f, *S_PETS)
+                f = yield from self._wait(ui_panel_open, 3, "No se abrió el panel de Pets")
+            self.hint = "Auto vender: Equip Best"
+            self._tap(f, *S_EQUIP)
+            f = yield from self._pause(1.0)
+            self._tap(f, *S_PANEL_X)
+            f = yield from self._wait(lambda g: not ui_panel_open(g), 3, "No se cerró el panel de Pets")
+            self.hint = "Auto vender: abriendo el inventario"
+            self._tap(f, *S_BAG)
+            f = yield from self._wait(ui_inventory, 3, "No se abrió el inventario")
+            f = yield from self._pause(0.4)
+            for _ in range(7):
+                if ui_sort_best(f):
+                    break
+                self._tap(f, *S_SORT)
+                f = yield from self._pause(0.5)
+            else:
+                raise SellAbort("No pude poner el orden BEST $/s")
+            self.hint = "Auto vender: marcando mascotas"
+            self._tap(f, *S_TOP)
+            f = yield from self._wait(ui_sell_mode, 3, "No entró en modo vender")
+            self._tap(f, *S_LEFT)
+            self._park(f)
+            f = yield from self._wait(ui_all_selected, 3, "No se marcaron las mascotas")
+            for k in range(keep):
+                self._park(f)
+                f = yield from self._pause(0.4)
+                if not tile_selected(f, k):
+                    continue  # casilla vacía o protegida (con corazón): esa no se vende
+                self._tap(f, *tile_point(k))
+                self._park(f)
+                f = yield from self._pause(0.3)
+                f = yield from self._wait(lambda g, k=k: not tile_selected(g, k), 2.5,
+                                         f"No se pudo desmarcar la mascota {k + 1}")
+            self._park(f)
+            f = yield from self._pause(0.6)
+            if not ui_sell_mode(f) or any(tile_selected(f, k) for k in range(keep)):
+                raise SellAbort("Las mascotas que se quedan no están bien desmarcadas")
+            if not ui_sell_ready(f):
+                self.hint = "Auto vender: no hay nada más que vender"
+            elif test:
+                self.hint = f"Prueba bien: se venderían todas menos las {keep} primeras (no se ha vendido nada)"
+                f = yield from self._pause(2.0)
+            else:
+                self.hint = "Auto vender: vendiendo"
+                self._tap(f, *S_SELLN)
+                f = yield from self._wait(lambda g: ui_inventory(g) or (ui_sell_mode(g) and not ui_sell_ready(g)), 5,
+                                         "Tras vender salió algo que no conozco")
+                sold = True
+                self.stats["sold"] = self.stats.get("sold", 0) + 1
+                self.emit("toast", f"Mascotas vendidas (se quedan las {keep} primeras)")
+        except SellAbort as e:
+            self.warn = True
+            self.hint = f"Auto vender cancelado: {e}"
+            self.emit("toast", self.hint)
+            self.emit("alert")
+            if not test:
+                self._sell_off = True  # no reintentar sin que lo mires
+        # Dejarlo todo cerrado, pase lo que pase.
+        try:
+            f = yield from self._pause(0.3)
+            if ui_sell_mode(f):
+                self._tap(f, *S_TOP)  # CANCEL
+                f = yield from self._wait(ui_inventory, 3, "no se pudo cancelar")
+            if ui_inventory(f):
+                self._tap(f, *S_BAG)
+                f = yield from self._wait(lambda g: not ui_inventory(g), 3, "no se pudo cerrar el inventario")
+            if ui_panel_open(f):
+                self._tap(f, *S_PANEL_X)
+                f = yield from self._wait(lambda g: not ui_panel_open(g), 3, "no se pudo cerrar Pets")
+        except SellAbort as e:
+            self.warn = True
+            self.hint = f"Cierra el inventario a mano ({e})"
+            self.emit("toast", self.hint)
+        self.cfg["sell_since"] = 0
+        if test:
+            self.sell_test = False
+            self.emit("stop")
+        elif sold:
+            self.warn = False
+

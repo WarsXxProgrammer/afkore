@@ -51,7 +51,7 @@ user32 = ctypes.windll.user32
 M, HDR = 10, 44
 RW, RH = 720, 540
 MINI = (12, 64, 46, 98)  # botón de afkore dentro del juego (arriba a la izquierda, bajo el menú de Roblox)
-SIDE_W, BOTTOM_H, TALL_PANEL_H = 300, 150, 200
+SIDE_W, BOTTOM_H, TALL_PANEL_H = 300, 150, 260
 PW = 420
 
 DEFAULTS = {"window": None, "window_small": None, "sound": True, "compact": False, "games": {}}
@@ -617,13 +617,28 @@ class App:
                 self._button(ox + ow - 128 + j * 66, zy - 6, 62, 24, label, lambda k=key: self._zones(k),
                              fg=TXT if has else TXT2, font=(FT, 8, "bold"), outline=OK if has else None,
                              right=lambda k=key: self._zones_reset(k))
+            # Auto vender
+            vy = zy + 30
+            c.create_text(ox, vy + 6, text="AUTO VENDER", fill=TXT3, font=(FT, 8, "bold"), anchor="w")
+            bx = ox + ow - 130
+            self._button(bx, vy - 6, 26, 24, G_MINUS, lambda: self._sell_every(-1), font=(FI, 8))
+            self.sell_t = c.create_text(bx + 65, vy + 6, text="", fill=TXT, font=(FT, 9, "bold"))
+            self._button(bx + 104, vy - 6, 26, 24, G_PLUS, lambda: self._sell_every(1), font=(FI, 8))
+            qy = vy + 30
+            c.create_text(ox, qy + 6, text="SE QUEDAN", fill=TXT3, font=(FT, 8, "bold"), anchor="w")
+            self._button(ox + 74, qy - 6, 58, 24, "Probar", self._sell_test, font=(FT, 8, "bold"))
+            self._button(bx, qy - 6, 26, 24, G_MINUS, lambda: self._sell_keep(-1), font=(FI, 8))
+            self.keep_t = c.create_text(bx + 65, qy + 6, text="", fill=TXT, font=(FT, 9, "bold"))
+            self._button(bx + 104, qy - 6, 26, 24, G_PLUS, lambda: self._sell_keep(1), font=(FI, 8))
+            self._sell_every(0)
+            self._sell_keep(0)
         else:
             self.off_t = None
             c.create_text(ox, oy, text="Pulsa cada x2 morado en cuanto sale mientras entrenas.", fill=TXT3,
                           font=(FT, 9), anchor="nw", width=ow)
 
         if vertical:
-            ky = oy + (74 if g.cfg["mode"] == "egg" else 50)
+            ky = oy + (134 if g.cfg["mode"] == "egg" else 50)
             c.create_text(ox, ky + 6, text="ATAJOS", fill=TXT3, font=(FT, 8, "bold"), anchor="w")
             for i, (k, t) in enumerate([("F6", "Iniciar o parar"), ("F8", "Cerrar solo afkore")]):
                 yy = ky + 26 + i * 28
@@ -762,6 +777,40 @@ class App:
         if d:
             self.log("Ajuste: positivo = clic más tarde, negativo = antes")
             core.save_config(self.cfg)
+
+    def _sell_every(self, d):
+        from afkore.games.egg_space import SELL_EVERY
+        g = self.sel
+        cur = g.cfg.get("sell_every", 0)
+        i = min(range(len(SELL_EVERY)), key=lambda j: abs(SELL_EVERY[j] - cur))
+        i = max(0, min(len(SELL_EVERY) - 1, i + d))
+        g.cfg["sell_every"] = SELL_EVERY[i]
+        v = SELL_EVERY[i]
+        self.c.itemconfigure(self.sell_t, text=f"cada {v} tiros" if v else "No")
+        if d:
+            g._sell_off = False
+            self.log(f"Auto vender cada {v} tiros" if v else "Auto vender apagado")
+            core.save_config(self.cfg)
+
+    def _sell_keep(self, d):
+        from afkore.games.egg_space import SELL_KEEP_MAX
+        g = self.sel
+        v = max(0, min(SELL_KEEP_MAX, int(g.cfg.get("sell_keep", 5)) + d))
+        g.cfg["sell_keep"] = v
+        self.c.itemconfigure(self.keep_t, text=f"las {v} mejores" if v else "ninguna")
+        if d:
+            self.log(f"Al vender se quedan las {v} primeras con orden BEST $/s")
+            core.save_config(self.cfg)
+
+    def _sell_test(self):
+        """Hace toda la venta menos el último clic, y luego se para."""
+        g = self.sel
+        if g.cfg["mode"] != "egg" or self.wizard_on:
+            return
+        g.sell_test = True
+        self.log("Prueba de auto vender: no se venderá nada", ACC_HI)
+        if not self.runner.running:
+            self._toggle()
 
     def _sound(self):
         self.cfg["sound"] = not self.cfg["sound"]
@@ -1142,6 +1191,8 @@ class App:
                 self.log(data, WARN)
             elif kind == "alert" and self.cfg["sound"]:
                 user32.MessageBeep(0x30)
+            elif kind == "stop" and self.runner.running:
+                self._toggle()
 
         # Estado
         paused = run and self.runner.paused
