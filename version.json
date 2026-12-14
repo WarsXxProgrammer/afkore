@@ -1,1 +1,1 @@
-{"version": "1.16", "notes": "Auto vender: pulsa el número y escribe el que quieras (cada 1 a 500 tiros; se quedan de 0 a 12)."}
+{"version": "1.17", "notes": "Auto vender más seguro: comprueba que cada botón está antes de pulsarlo y reintenta unos segundos. Si no va, sigue tirando y lo vuelve a probar en el siguiente tiro."}

@@ -440,6 +440,23 @@ def ui_all_selected(f):
     return _colors(_box(f, R_LEFT))["gray"] > 0.4 and ui_sell_ready(f)
 
 
+def ui_pets_button(f):
+    """Botón Pets (círculo turquesa con la huella) a la derecha. -> punto donde pulsar | None"""
+    H, W = f.shape[:2]
+    kx, ky = W / SELL_REF[0], H / SELL_REF[1]
+    x0, y0 = int(620 * kx), int(215 * ky)
+    reg = f[y0:int(325 * ky), x0:int(720 * kx)]
+    h, s, v = hsv(reg)
+    teal = (h > 165) & (h < 195) & (s > 0.35) & (v > 0.45)
+    if teal.mean() < 0.15:
+        return None
+    ys, xs = np.nonzero(teal)
+    cx, cy = (xs.mean() + x0) / kx, (ys.mean() + y0) / ky
+    if abs(cx - S_PETS[0]) > 15 or abs(cy - S_PETS[1]) > 15:
+        return None
+    return int(cx), int(cy)
+
+
 def tile_box(k):
     c, r = k % 6, k // 6
     x0, y0 = TILE_X0 + TILE_DX * c, TILE_Y0 + TILE_DY * r
@@ -963,6 +980,8 @@ class EggSpace:
         if self.sell_test:
             return True
         every = self.cfg.get("sell_every", 0)
+        if self.stats["throws"] <= getattr(self, "_sell_wait", -1):
+            return False  # falló hace nada: primero otro tiro
         return bool(every) and not self._sell_off and self.cfg.get("sell_since", 0) >= every
 
     def _start_sell(self):
@@ -979,15 +998,52 @@ class EggSpace:
             self._set("button", self.hint if self.warn else "Siguiente lanzamiento", self.warn)
 
     def _tap(self, f, x, y):
+        """Clic en (x, y) del juego. False si Roblox no se pudo poner delante."""
         H, W = f.shape[:2]
         X, Y = int(x * W / SELL_REF[0]), int(y * H / SELL_REF[1])
         core.hold(3.0)
+        if not core.acquire():
+            return False
         # Roblox solo hace caso al clic si el ratón "entra" en el botón y se queda un momento.
         core.move_to(X - 6, Y + 4)
         time.sleep(0.1)
         core.move_to(X, Y)
         time.sleep(0.22)
         core.click(60)
+        return True
+
+    def _do(self, f, where, done, msg, ready=None, secs=3.0):
+        """Pulsa hasta que se cumpla 'done', con varios intentos durante 'secs' segundos.
+        Solo pulsa si el botón está de verdad ('ready' / 'where' devuelve un punto)."""
+        end = time.perf_counter() + secs
+        hard = end + 5.0  # margen extra si Roblox no se deja poner delante
+        while True:
+            if done(f):
+                return f
+            now = time.perf_counter()
+            if now > end or now > hard:
+                raise SellAbort(msg)
+            pt = where(f) if callable(where) else where
+            if pt is None or (ready is not None and not ready(f)):
+                f = yield
+                continue
+            if not self._tap(f, *pt):
+                end = min(hard, end + 0.3)
+                f = yield
+                continue
+            t = time.perf_counter() + 1.0
+            f = yield
+            while not done(f) and time.perf_counter() < t:
+                f = yield
+
+    def _tap_once(self, f, pt, msg, secs=5.0):
+        """Un solo clic (en botones que no se deben pulsar dos veces); espera si Roblox no está delante."""
+        end = time.perf_counter() + secs
+        while not self._tap(f, *pt):
+            if time.perf_counter() > end:
+                raise SellAbort(msg)
+            f = yield
+        return f
 
     def _park(self, f):
         """Ratón a un sitio vacío: si se queda encima de una mascota sale su ficha y tapa
@@ -1014,58 +1070,66 @@ class EggSpace:
 
     def _sell_flow(self, test):
         """Pets -> Equip Best -> inventario -> orden BEST $/s -> SELL -> SELECT ALL ->
-        desmarcar las primeras -> vender. Cada paso se comprueba en pantalla; si algo no
-        cuadra se cancela todo sin vender."""
+        desmarcar las primeras -> vender. Cada paso comprueba que el botón está, lo pulsa
+        y reintenta unos segundos; si aun así no va, se cancela sin vender y se sigue tirando."""
         f = yield
         keep = max(0, min(SELL_KEEP_MAX, int(self.cfg.get("sell_keep", 5))))
         H, W = f.shape[:2]
         sold = False
+        failed = False
         try:
             if abs(W - SELL_REF[0]) > 8 or abs(H - SELL_REF[1]) > 8:
-                raise SellAbort("Auto vender solo funciona con Roblox unido a afkore")
+                raise SellAbort("solo funciona con Roblox unido a afkore")
             if ui_inventory(f) or ui_sell_mode(f):
-                raise SellAbort("El inventario ya estaba abierto")
+                raise SellAbort("el inventario ya estaba abierto")
+            # Que se calme la pantalla tras salir THROW (a veces aún se está moviendo).
+            f = yield from self._pause(0.6)
             self.hint = "Auto vender: abriendo Pets"
             # Con el panel ya abierto NO se pulsa Pets: ahí cae el botón SELL de una mascota del corral.
             if not ui_panel_open(f):
-                self._tap(f, *S_PETS)
-                f = yield from self._wait(ui_panel_open, 3, "No se abrió el panel de Pets")
+                f = yield from self._do(f, ui_pets_button, ui_panel_open, "no se abrió Pets")
             self.hint = "Auto vender: Equip Best"
-            self._tap(f, *S_EQUIP)
+            f = yield from self._pause(0.3)
+            f = yield from self._tap_once(f, S_EQUIP, "no pude pulsar Equip Best")
             f = yield from self._pause(1.0)
-            self._tap(f, *S_PANEL_X)
-            f = yield from self._wait(lambda g: not ui_panel_open(g), 3, "No se cerró el panel de Pets")
+            f = yield from self._do(f, S_PANEL_X, lambda g: not ui_panel_open(g), "no se cerró Pets",
+                                    ready=ui_panel_open)
             self.hint = "Auto vender: abriendo el inventario"
-            self._tap(f, *S_BAG)
-            f = yield from self._wait(ui_inventory, 3, "No se abrió el inventario")
-            f = yield from self._pause(0.4)
-            for _ in range(7):
+            f = yield from self._pause(0.3)
+            f = yield from self._do(f, S_BAG, ui_inventory, "no se abrió el inventario")
+            f = yield from self._pause(0.5)
+            for _ in range(8):
                 if ui_sort_best(f):
                     break
-                self._tap(f, *S_SORT)
-                f = yield from self._pause(0.5)
+                if self._tap(f, *S_SORT):
+                    f = yield from self._pause(0.6)
+                else:
+                    f = yield
             else:
-                raise SellAbort("No pude poner el orden BEST $/s")
+                raise SellAbort("no pude poner el orden BEST $/s")
             self.hint = "Auto vender: marcando mascotas"
-            self._tap(f, *S_TOP)
-            f = yield from self._wait(ui_sell_mode, 3, "No entró en modo vender")
-            self._tap(f, *S_LEFT)
-            self._park(f)
-            f = yield from self._wait(ui_all_selected, 3, "No se marcaron las mascotas")
+            f = yield from self._do(f, S_TOP, ui_sell_mode, "no entró en modo vender", ready=ui_inventory)
+            f = yield from self._pause(0.3)
+            # Solo se pulsa si pone SELECT ALL (azul): pulsar CLEAR lo desharía.
+            f = yield from self._do(f, S_LEFT, ui_all_selected, "no se marcaron las mascotas",
+                                    ready=lambda g: _colors(_box(g, R_LEFT))["blue"] > 0.3)
             for k in range(keep):
-                self._park(f)
-                f = yield from self._pause(0.4)
-                if not tile_selected(f, k):
-                    continue  # casilla vacía o protegida (con corazón): esa no se vende
-                self._tap(f, *tile_point(k))
-                self._park(f)
-                f = yield from self._pause(0.3)
-                f = yield from self._wait(lambda g, k=k: not tile_selected(g, k), 2.5,
-                                         f"No se pudo desmarcar la mascota {k + 1}")
+                for attempt in range(4):
+                    self._park(f)
+                    f = yield from self._pause(0.4)
+                    if not tile_selected(f, k):
+                        break  # desmarcada (o vacía / con corazón: esa no se vende)
+                    if not self._tap(f, *tile_point(k)):
+                        f = yield
+                        continue
+                    self._park(f)
+                    f = yield from self._pause(0.4)
+                else:
+                    raise SellAbort(f"no se pudo desmarcar la mascota {k + 1}")
             self._park(f)
             f = yield from self._pause(0.6)
             if not ui_sell_mode(f) or any(tile_selected(f, k) for k in range(keep)):
-                raise SellAbort("Las mascotas que se quedan no están bien desmarcadas")
+                raise SellAbort("las mascotas que se quedan no están bien desmarcadas")
             if not ui_sell_ready(f):
                 self.hint = "Auto vender: no hay nada más que vender"
             elif test:
@@ -1073,39 +1137,49 @@ class EggSpace:
                 f = yield from self._pause(2.0)
             else:
                 self.hint = "Auto vender: vendiendo"
-                self._tap(f, *S_SELLN)
-                f = yield from self._wait(lambda g: ui_inventory(g) or (ui_sell_mode(g) and not ui_sell_ready(g)), 5,
-                                         "Tras vender salió algo que no conozco")
+                f = yield from self._tap_once(f, S_SELLN, "no pude pulsar SELL")
+                try:
+                    f = yield from self._wait(lambda g: ui_inventory(g) or (ui_sell_mode(g) and not ui_sell_ready(g)),
+                                             5, "tras vender salió algo que no conozco")
+                except SellAbort:
+                    self._sell_off = True  # algo nuevo en pantalla: no volver a probar sin que lo mires
+                    raise
                 sold = True
                 self.stats["sold"] = self.stats.get("sold", 0) + 1
                 self.emit("toast", f"Mascotas vendidas (se quedan las {keep} primeras)")
         except SellAbort as e:
+            failed = True
             self.warn = True
-            self.hint = f"Auto vender cancelado: {e}"
+            self.hint = f"Auto vender cancelado: {e}. Sigo tirando"
             self.emit("toast", self.hint)
             self.emit("alert")
-            if not test:
-                self._sell_off = True  # no reintentar sin que lo mires
         # Dejarlo todo cerrado, pase lo que pase.
         try:
-            f = yield from self._pause(0.3)
+            f = yield from self._pause(0.4)
             if ui_sell_mode(f):
-                self._tap(f, *S_TOP)  # CANCEL
-                f = yield from self._wait(ui_inventory, 3, "no se pudo cancelar")
+                f = yield from self._do(f, S_TOP, lambda g: not ui_sell_mode(g), "no se pudo cancelar")
+            f = yield from self._pause(0.3)
             if ui_inventory(f):
-                self._tap(f, *S_BAG)
-                f = yield from self._wait(lambda g: not ui_inventory(g), 3, "no se pudo cerrar el inventario")
+                f = yield from self._do(f, S_BAG, lambda g: not ui_inventory(g), "no se pudo cerrar el inventario")
+            f = yield from self._pause(0.3)
             if ui_panel_open(f):
-                self._tap(f, *S_PANEL_X)
-                f = yield from self._wait(lambda g: not ui_panel_open(g), 3, "no se pudo cerrar Pets")
+                f = yield from self._do(f, S_PANEL_X, lambda g: not ui_panel_open(g), "no se pudo cerrar Pets")
         except SellAbort as e:
             self.warn = True
             self.hint = f"Cierra el inventario a mano ({e})"
             self.emit("toast", self.hint)
-        self.cfg["sell_since"] = 0
         if test:
             self.sell_test = False
             self.emit("stop")
-        elif sold:
-            self.warn = False
-
+        elif failed:
+            # Se vuelve a intentar en el siguiente tiro; tras 3 fallos seguidos se apaga.
+            self._sell_fails = getattr(self, "_sell_fails", 0) + 1
+            self._sell_wait = self.stats["throws"]
+            if self._sell_fails >= 3:
+                self._sell_off = True
+                self.emit("toast", "Auto vender apagado tras 3 fallos seguidos: pulsa Probar para ver qué pasa")
+        else:
+            self._sell_fails = 0
+            self.cfg["sell_since"] = 0
+            if sold:
+                self.warn = False
