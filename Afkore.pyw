@@ -636,24 +636,31 @@ class App:
             c.create_text(ox, qy + 6, text="SE QUEDAN", fill=TXT3, font=(FT, 8, "bold"), anchor="w")
             self._button(ox + 74, qy - 6, 58, 24, "Probar", self._sell_test, font=(FT, 8, "bold"))
             self._button(bx, qy - 6, 26, 24, G_MINUS, lambda: self._sell_keep(-1), font=(FI, 8))
-            self.keep_t = self._num_field(bx + 30, qy - 6, 70, lambda: self.sel.cfg.get("sell_keep", 5), 0, 12,
+            self.keep_t = self._num_field(bx + 30, qy - 6, 70, lambda: self.sel.cfg.get("sell_keep", 5), 0, 50,
                                           self._sell_keep_set)
             self._button(bx + 104, qy - 6, 26, 24, G_PLUS, lambda: self._sell_keep(1), font=(FI, 8))
+            py = qy + 30
+            c.create_text(ox, py + 6, text="MEJOR PET", fill=TXT3, font=(FT, 8, "bold"), anchor="w")
+            self._button(bx, py - 6, 26, 24, G_MINUS, lambda: self._best_pos(-1), font=(FI, 8))
+            self.best_t = self._num_field(bx + 30, py - 6, 70, lambda: self.sel.cfg.get("best_pos", 3), 0, 12,
+                                          self._best_pos_set)
+            self._button(bx + 104, py - 6, 26, 24, G_PLUS, lambda: self._best_pos(1), font=(FI, 8))
             self._sell_every(0)
             self._sell_keep(0)
+            self._best_pos(0)
         else:
             self.off_t = None
             c.create_text(ox, oy, text="Pulsa cada x2 morado en cuanto sale mientras entrenas.", fill=TXT3,
                           font=(FT, 9), anchor="nw", width=ow)
 
         if vertical:
-            ky = oy + (134 if g.cfg["mode"] == "egg" else 50)
+            ky = oy + (164 if g.cfg["mode"] == "egg" else 50)
             c.create_text(ox, ky + 6, text="ATAJOS", fill=TXT3, font=(FT, 8, "bold"), anchor="w")
-            for i, (k, t) in enumerate([("F6", "Iniciar o parar"), ("F8", "Cerrar solo afkore")]):
-                yy = ky + 26 + i * 28
-                c.create_image(ox, yy - 11, image=rr(30, 22, 6, CARD, outline=LINE), anchor="nw")
-                c.create_text(ox + 15, yy, text=k, fill=TXT2, font=(FT, 8, "bold"))
-                c.create_text(ox + 42, yy, text=t, fill=TXT2, font=(FT, 9), anchor="w")
+            for i, (k, t) in enumerate([("F6", "Iniciar/parar"), ("F8", "Cerrar afkore")]):
+                xx, yy = ox + i * (ow // 2), ky + 26
+                c.create_image(xx, yy - 11, image=rr(30, 22, 6, CARD, outline=LINE), anchor="nw")
+                c.create_text(xx + 15, yy, text=k, fill=TXT2, font=(FT, 8, "bold"))
+                c.create_text(xx + 38, yy, text=t, fill=TXT2, font=(FT, 9), anchor="w")
 
         # Estado y botón
         by = sy1 - 46
@@ -847,14 +854,25 @@ class App:
             core.save_config(self.cfg)
 
     def _sell_keep(self, d):
-        self._sell_keep_set(max(0, min(12, int(self.sel.cfg.get("sell_keep", 5)) + d)), bool(d))
+        self._sell_keep_set(max(0, min(50, int(self.sel.cfg.get("sell_keep", 5)) + d)), bool(d))
 
     def _sell_keep_set(self, v, changed=True):
         g = self.sel
         g.cfg["sell_keep"] = v
         self.c.itemconfigure(self.keep_t, text=f"{v} mejores" if v else "ninguna")
         if changed:
-            self.log(f"Al vender se quedan las {v} primeras (orden BEST $/s)")
+            self.log(f"Al vender se quedan las {v} mejores que se pueden vender (sin contar las de corazón)")
+            core.save_config(self.cfg)
+
+    def _best_pos(self, d):
+        self._best_pos_set(max(0, min(12, int(self.sel.cfg.get("best_pos", 3)) + d)), bool(d))
+
+    def _best_pos_set(self, v, changed=True):
+        g = self.sel
+        g.cfg["best_pos"] = v
+        self.c.itemconfigure(self.best_t, text=f"posición {v}" if v else "No")
+        if changed:
+            self.log(f"Al empezar, la mascota {v} del inventario tendrá corazón" if v else "Sin corazón automático")
             core.save_config(self.cfg)
 
     def _sell_test(self):

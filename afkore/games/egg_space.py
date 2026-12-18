@@ -389,7 +389,7 @@ R_SELLN = (470, 418, 600, 444)
 R_SORT = (448, 124, 566, 144)
 TILE_X0, TILE_DX, TILE_Y0, TILE_DY, TILE_W, TILE_H = 7, 117.6, 171, 109, 103, 97
 SELL_EVERY = (0, 25, 50, 75, 100, 150, 200, 300, 400, 500)
-SELL_KEEP_MAX = 12          # dos filas: las que se ven sin desplazar
+SELL_KEEP_MAX = 50          # se baja con la rueda si no caben en pantalla
 
 
 class SellAbort(Exception):
@@ -524,7 +524,14 @@ KIND = {
     "yellow": lambda h, s, v: (h > 35) & (h < 55) & (s > 0.5) & (v > 0.7),
     "tab": lambda h, s, v: (h > 285) & (h < 315) & (s > 0.5) & (v > 0.75),
     "bag": lambda h, s, v: (h > 8) & (h < 24) & (s > 0.6) & (v > 0.5),
+    "green": lambda h, s, v: (h > 75) & (h < 110) & (s > 0.5) & (v > 0.6),
 }
+B_YES = (462, 414, 578, 446)   # "Sell N pets for $X?" -> YES (verde). Al lado está NO.
+
+
+def ui_confirm(f):
+    """Pregunta final del juego: "Sell N pets for $X?" con el botón YES verde."""
+    return _frac(f, 520, 430, 30, 8, KIND["green"]) > 0.25 and not ui_sell_ready(f)
 B_TOP = (326, 123, 430, 147)       # SELL / CANCEL
 B_LEFT = (20, 416, 188, 446)       # SELECT ALL / CLEAR
 B_SELLN = (456, 416, 640, 446)     # SELL N PETS (a la derecha lo tapan Pets y el copo)
@@ -603,6 +610,114 @@ def find_bag(f):
     return int((best[1] + x0) / kx), int((best[2] + y0) / ky)
 
 
+def tile_heart(f, k):
+    """La casilla tiene corazón (arriba a la derecha). Solo vale fuera del modo vender."""
+    x0, y0, _, _ = tile_box(k)
+    reg = _box(f, (x0 + 76, y0 + 4, x0 + 103, y0 + 30))
+    if reg.size == 0:
+        return False
+    h, s, v = hsv(reg)
+    return float((((h > 335) | (h < 8)) & (s > 0.5) & (v > 0.75)).mean()) > 0.15
+
+
+B_HEART = (426, 71)   # botón corazón de la barra que sale arriba al pulsar una mascota
+R_HEART = (410, 58, 442, 86)
+R_BARBTN = (470, 58, 600, 86)   # a su derecha: SELL (rojo) o KEPT (gris). NUNCA se pulsa.
+
+
+def fav_bar(f):
+    """Barra de la mascota pulsada: "off" (corazón gris y SELL al lado), "on" (corazón rosa
+    y KEPT) o None si no está."""
+    h, s, v = hsv(_box(f, R_HEART))
+    gray = float(((s < 0.12) & (v > 0.35) & (v < 0.75)).mean())
+    pink = float((((h > 320) | (h < 8)) & (s > 0.3) & (v > 0.7)).mean())
+    h2, s2, v2 = hsv(_box(f, R_BARBTN))
+    red = float((((h2 < 12) | (h2 > 345)) & (s2 > 0.6) & (v2 > 0.6)).mean())
+    dark = float(((s2 < 0.15) & (v2 < 0.4)).mean())
+    if gray > 0.3 and pink > 0.15 and red > 0.4:
+        return "off"
+    if gray < 0.1 and pink > 0.12 and dark > 0.5:
+        return "on"
+    return None
+
+
+def _sel_red(h, s, v):
+    """Rojo puro del borde de una casilla marcada (no el rojo anaranjado del fondo de rareza)."""
+    return ((h < 5) | (h > 348)) & (s > 0.6) & (v > 0.85)
+
+
+GRID_Y = (150, 404)   # parte visible de la cuadrícula en modo vender (abajo tapa la barra CLEAR/SELL)
+
+
+def selected_tiles(f):
+    """Casillas marcadas para vender que se ven, en orden de lectura, aunque la lista esté
+    desplazada: se busca el borde izquierdo rojo de cada columna.
+    -> [(fila_y, col, (x, y) donde pulsar, (y_a, y_b))]"""
+    H, W = f.shape[:2]
+    kx, ky = W / SELL_REF[0], H / SELL_REF[1]
+    found = []
+    for col in range(6):
+        x0 = TILE_X0 + col * TILE_DX
+        reg = f[int(GRID_Y[0] * ky):int(GRID_Y[1] * ky), int((x0 + 1) * kx):int((x0 + 7) * kx) + 1]
+        h, s, v = hsv(reg)
+        red = _sel_red(h, s, v).mean(axis=1) > 0.5
+        y = 0
+        n = len(red)
+        runs = []
+        while y < n:
+            if not red[y]:
+                y += 1
+                continue
+            a = y
+            while y < n and red[y]:
+                y += 1
+            ya, yb = GRID_Y[0] + a / ky, GRID_Y[0] + y / ky
+            # Un anuncio encima parte el borde en dos trozos: son la misma casilla.
+            if runs and ya - runs[-1][1] < 40 and yb - runs[-1][0] < TILE_H + 15:
+                runs[-1][1] = yb
+            else:
+                runs.append([ya, yb])
+        for ya, yb in runs:
+            if yb - ya >= 15:
+                found.append([ya, col, yb])
+    found.sort()
+    rows, out = [], []
+    for ya, col, yb in found:
+        if not rows or ya - rows[-1] > 40:
+            rows.append(ya)
+        out.append((len(rows) - 1, col, ya, yb))
+    out.sort(key=lambda t: (t[0], t[1]))
+    res = []
+    for r, col, ya, yb in out:
+        x0 = TILE_X0 + col * TILE_DX
+        pt = None
+        for dx, yy in ((30, ya + 22), (30, yb - 22), (55, ya + 22), (80, ya + 22), (30, (ya + yb) / 2)):
+            q = (x0 + dx, max(ya + 6, min(yb - 6, yy)))
+            if _frac(f, q[0], q[1], 14, 10, _ad_pixels) < 0.02:
+                pt = q
+                break
+        res.append((r, col, pt, (ya, yb)))
+    return res
+
+
+def strip_clear(f, col, ya, yb):
+    """El borde izquierdo de esa casilla ya no está rojo (y no lo tapa ningún anuncio)."""
+    x0 = TILE_X0 + col * TILE_DX
+    reg = _box(f, (x0, ya + 4, x0 + 6, yb - 4))
+    if reg.size == 0:
+        return False
+    h, s, v = hsv(reg)
+    red = float(_sel_red(h, s, v).mean())
+    ads = float(_ad_pixels(h, s, v).mean())
+    return red < 0.2 and ads < 0.02
+
+
+def grid_sig(f):
+    H, W = f.shape[:2]
+    reg = f[int(GRID_Y[0] * H / SELL_REF[1]):int(GRID_Y[1] * H / SELL_REF[1]), :int(560 * W / SELL_REF[0]), :3]
+    return reg[::6, ::6].astype(np.int16)
+
+
 def tile_points(k):
     """Sitios posibles para pulsar una casilla, de más a menos seguro."""
     x0, y0, _, _ = tile_box(k)
@@ -629,7 +744,7 @@ class EggSpace:
         ("train", "Auto Entreno", "Pulsa los x2 morados al entrenar"),
     ]
     defaults = {"mode": "egg", "bar_offset_ms": 0, "click_hold_ms": 10, "throw_threshold": 0.82, "lag_ms": 20.0,
-                "zones": None, "sell_every": 0, "sell_keep": 5, "sell_since": 0}
+                "zones": None, "sell_every": 0, "sell_keep": 5, "sell_since": 0, "best_pos": 3}
 
     PHASES = {"button": "Buscando THROW", "wait_bar": "Esperando la barra", "bar": "Apuntando a la cima",
               "flight": "En vuelo", "hatch": "Saltando animación", "train": "Entrenando", "sell": "Vendiendo mascotas"}
@@ -667,6 +782,8 @@ class EggSpace:
         self._set("button" if mode == "egg" else "train",
                   "Buscando el botón THROW" if mode == "egg" else "Esperando los x2")
         self._seen = 0
+        self._fav_pending = mode == "egg" and int(self.cfg.get("best_pos", 0)) > 0
+        self._fav_fails = 0
 
     def on_stop(self):
         self.phase, self.hint, self.warn = "idle", "En pausa · F6 para seguir", False
@@ -825,7 +942,7 @@ class EggSpace:
             self._seen += 1
             if self._seen >= 3:
                 self._seen = 0
-                if self._sell_due(f):
+                if self._sell_due(f) or self._fav_due():
                     self._start_sell()
                     return
                 core.move_to(*self.bar.center)  # cursor sobre la barra, lejos de CANCEL
@@ -1104,9 +1221,15 @@ class EggSpace:
             return False  # falló hace nada: primero otro tiro
         return bool(every) and not self._sell_off and self.cfg.get("sell_since", 0) >= every
 
+    def _fav_due(self):
+        if not getattr(self, "_fav_pending", False) or int(self.cfg.get("best_pos", 0)) <= 0:
+            return False
+        return self.stats["throws"] > getattr(self, "_fav_wait", -1)
+
     def _start_sell(self):
-        self._seller = self._sell_flow(self.sell_test)
-        self._set("sell", "Auto vender: empezando")
+        sell = self.sell_test or self._sell_due(None)
+        self._seller = self._sell_flow(self.sell_test, sell)
+        self._set("sell", "Auto vender: empezando" if sell else "Revisando el corazón de tu mejor mascota")
         next(self._seller)
 
     def _s_sell(self, f, now):
@@ -1211,16 +1334,65 @@ class EggSpace:
             f = yield
         return f
 
-    def _sell_flow(self, test):
-        """Pets -> Equip Best -> inventario -> orden BEST $/s -> SELL -> SELECT ALL ->
-        desmarcar las primeras -> vender. Va despacio: antes de cada clic comprueba que el
-        botón se ve de verdad (sin anuncios encima) y después espera a que la pantalla cambie
-        y se quede quieta. Si un paso no va en unos segundos, cancela sin vender y sigue tirando."""
+    def _scroll(self, f, n):
+        H, W = f.shape[:2]
+        core.hold(4.0)
+        if not core.acquire():
+            return False
+        core.move_to(int(360 * W / SELL_REF[0]), int(300 * H / SELL_REF[1]))
+        time.sleep(0.05)
+        core.wheel(n)
+        return True
+
+    def _fav_step(self, f):
+        """La mascota de la posición elegida (la mejor) tiene que tener corazón para que nunca
+        se venda. Si no lo tiene: se pulsa la mascota y, si arriba sale el corazón gris, se
+        pulsa ese corazón. El botón SELL de esa barra no se toca nunca."""
+        pos = int(self.cfg.get("best_pos", 0))
+        k = pos - 1
+        self.hint = f"Revisando el corazón de la mascota {pos}"
+        self._park(f)
+        f, ok = yield from self._steady(f, lambda g: tile_heart(g, k), 0.9, need=0.3)
+        if ok:
+            return f
+        for attempt in range(3):
+            pt = tile_click_point(f, k)
+            if pt is None:
+                f = yield from self._pause(0.6)
+                continue
+            if not self._tap(f, *pt):
+                f = yield
+                continue
+            self._park(f)
+            f, ok = yield from self._steady(f, lambda g: fav_bar(g) == "off", 2.0, need=0.3)
+            if not ok:
+                if fav_bar(f) == "on" and tile_heart(f, k):
+                    return f
+                continue
+            if not self._tap(f, *B_HEART):
+                continue
+            self._park(f)
+            f, ok = yield from self._steady(f, lambda g: fav_bar(g) == "on", 2.0, need=0.3)
+            if ok:
+                f, ok = yield from self._steady(f, lambda g: tile_heart(g, k), 2.0, need=0.3)
+                if ok:
+                    self.emit("toast", f"Corazón puesto a tu mejor mascota (posición {pos})")
+                    return f
+        raise SellAbort(f"no pude poner el corazón a la mascota {pos}")
+
+    def _sell_flow(self, test, sell=True):
+        """(Pets -> Equip Best) -> inventario -> orden BEST $/s -> corazón a la mejor mascota ->
+        SELL -> SELECT ALL -> desmarcar las N primeras que se pueden vender -> vender.
+        Las de corazón y las de Robux no se marcan con SELECT ALL, así que no cuentan.
+        Antes de cada clic comprueba que el botón se ve (sin anuncios encima) y luego espera a
+        que haga efecto. Si un paso no va, cancela sin vender y sigue tirando."""
         f = yield
         keep = max(0, min(SELL_KEEP_MAX, int(self.cfg.get("sell_keep", 5))))
+        fav = getattr(self, "_fav_pending", False) and int(self.cfg.get("best_pos", 0)) > 0
         H, W = f.shape[:2]
         sold = False
         failed = False
+        fav_ok = False
         pets = lambda g: None if ui_panel_open(g) else ui_pets_button(g)
         bag = find_bag
         top_red = lambda g: button_point(g, B_TOP, "red") if ui_inventory(g) else None
@@ -1230,7 +1402,6 @@ class EggSpace:
         try:
             if abs(W - SELL_REF[0]) > 8 or abs(H - SELL_REF[1]) > 8:
                 raise SellAbort("solo funciona con Roblox unido a afkore")
-            # Que se calme la pantalla tras salir THROW.
             f = yield from self._pause(0.6)
             # Si algo se quedó abierto de antes, se cierra primero.
             if ui_sell_mode(f):
@@ -1238,20 +1409,23 @@ class EggSpace:
             if ui_inventory(f):
                 f = yield from self._do(f, bag, lambda g: not ui_inventory(g), "no se pudo cerrar el inventario de antes")
 
-            self.hint = "Auto vender: abriendo Pets"
-            # Con el panel ya abierto NO se pulsa Pets: ahí cae el botón SELL de una mascota del corral.
-            if not ui_panel_open(f):
-                f = yield from self._do(f, pets, ui_panel_open, "no se abrió Pets")
-            self.hint = "Auto vender: Equip Best"
-            f = yield from self._tap_once(f, lambda g: button_point(g, B_EQUIP, "yellow") if ui_panel_open(g) else None,
-                                          "no pude pulsar Equip Best")
-            f = yield from self._pause(0.9)
-            f = yield from self._do(f, tab, lambda g: not ui_panel_open(g), "no se cerró Pets")
+            if sell:
+                self.hint = "Auto vender: abriendo Pets"
+                # Con el panel ya abierto NO se pulsa Pets: ahí cae el botón SELL de una mascota del corral.
+                if not ui_panel_open(f):
+                    f = yield from self._do(f, pets, ui_panel_open, "no se abrió Pets")
+                self.hint = "Auto vender: Equip Best"
+                f = yield from self._tap_once(f, lambda g: button_point(g, B_EQUIP, "yellow") if ui_panel_open(g) else None,
+                                              "no pude pulsar Equip Best")
+                f = yield from self._pause(0.9)
+                f = yield from self._do(f, tab, lambda g: not ui_panel_open(g), "no se cerró Pets")
+            elif ui_panel_open(f):
+                f = yield from self._do(f, tab, lambda g: not ui_panel_open(g), "no se cerró Pets")
 
-            self.hint = "Auto vender: abriendo el inventario"
+            self.hint = "Abriendo el inventario"
             f = yield from self._do(f, bag, ui_inventory, "no se abrió el inventario", after=0.6)
 
-            self.hint = "Auto vender: ordenando por BEST $/s"
+            self.hint = "Ordenando por BEST $/s"
             end = time.perf_counter() + 15
             while True:
                 f, ok = yield from self._steady(f, lambda g: ui_sort(g) is not None, 3.0, need=0.4)
@@ -1265,61 +1439,125 @@ class EggSpace:
                 if self._tap(f, *S_SORT):
                     self._park(f)
                     f, _ = yield from self._steady(f, lambda g, c=cur: ui_sort(g) not in (None, c), 2.5, need=0.4)
+            # Arriba del todo.
+            self._scroll(f, -8)
+            f = yield from self._pause(0.5)
 
-            self.hint = "Auto vender: marcando mascotas"
-            f = yield from self._do(f, top_red, ui_sell_mode, "no entró en modo vender")
-            # Solo se pulsa si pone SELECT ALL (azul): pulsar CLEAR lo desharía.
-            f = yield from self._do(f, left_blue, ui_all_selected, "no se marcaron las mascotas", after=0.5)
-            # Se leen todas las casillas de una vez (con el ratón apartado, que el cartel de la
-            # mascota tapa las de al lado) y solo se pulsan las que siguen marcadas.
-            for rnd in range(4):
-                self._park(f)
-                f = yield from self._pause(0.35)
-                todo = [k for k in range(keep) if tile_selected(f, k)]
-                if not todo:
-                    break
-                for k in todo:
-                    pt = tile_click_point(f, k)
-                    if pt is None:
-                        continue  # un anuncio la tapa: en la siguiente ronda
-                    if not self._tap(f, *pt):
-                        f = yield
+            if fav:
+                f = yield from self._fav_step(f)
+                fav_ok = True
+
+            if sell:
+                self.hint = "Auto vender: marcando mascotas"
+                f = yield from self._do(f, top_red, ui_sell_mode, "no entró en modo vender")
+                # Solo se pulsa si pone SELECT ALL (azul): pulsar CLEAR lo desharía.
+                f = yield from self._do(f, left_blue, ui_all_selected, "no se marcaron las mascotas", after=0.5)
+                # Solo cuentan las marcadas (las que se pueden vender), en orden. Se desmarcan
+                # las 'keep' primeras; si no caben en pantalla, se baja con la rueda.
+                kept, stuck, scrolls, same = 0, 0, 0, 0
+                while kept < keep:
+                    self._park(f)
+                    f = yield from self._pause(0.35)
+                    sel = selected_tiles(f)
+                    # Dos lecturas seguidas iguales (que no haya un cartel o un anuncio pasando).
+                    f = yield from self._pause(0.25)
+                    sel2 = selected_tiles(f)
+                    if [(r, c, round(a[0] / 10)) for r, c, _, a in sel] != [(r, c, round(a[0] / 10)) for r, c, _, a in sel2]:
+                        stuck += 1
+                        if stuck > 8:
+                            raise SellAbort("la pantalla no se queda quieta para leer las mascotas")
                         continue
-                    f = yield from self._pause(0.15)
-            else:
-                raise SellAbort("no se pudieron desmarcar las mascotas que se quedan")
-            self._park(f)
-            f = yield from self._pause(0.3)
-            f, ok = yield from self._steady(
-                f, lambda g: ui_sell_mode(g) and not any(tile_selected(g, k) for k in range(keep)), 2.0, need=0.5)
-            if not ok:
-                raise SellAbort("las mascotas que se quedan no están bien desmarcadas")
-            if not ui_sell_ready(f):
-                self.hint = "Auto vender: no hay nada más que vender"
-            elif test:
-                self.hint = f"Prueba bien: se venderían todas menos las {keep} primeras (no se ha vendido nada)"
-                f = yield from self._pause(2.0)
-            else:
-                self.hint = "Auto vender: vendiendo"
-                f = yield from self._tap_once(f, lambda g: button_point(g, B_SELLN, "red") if ui_sell_ready(g) else None,
-                                              "no pude pulsar SELL")
-                f, ok = yield from self._steady(
-                    f, lambda g: ui_inventory(g) or (ui_sell_mode(g) and not ui_sell_ready(g)), 6.0, need=0.5)
-                if not ok:
-                    self._sell_off = True  # algo nuevo en pantalla: no volver a probar sin que lo mires
-                    raise SellAbort("tras vender salió algo que no conozco")
-                sold = True
-                self.stats["sold"] = self.stats.get("sold", 0) + 1
-                self.emit("toast", f"Mascotas vendidas (se quedan las {keep} primeras)")
+                    sel = sel2
+                    if not ui_sell_ready(f):
+                        break  # no queda ninguna marcada: hay menos de 'keep' que se puedan vender
+                    if not sel:
+                        if scrolls >= 30:
+                            raise SellAbort("no encuentro más mascotas marcadas bajando la lista")
+                        before = grid_sig(f)
+                        self._scroll(f, 1)
+                        scrolls += 1
+                        self._park(f)
+                        f = yield from self._pause(0.5)
+                        if np.abs(grid_sig(f) - before).mean() < 5.0:
+                            same += 1
+                            if same >= 2:
+                                raise SellAbort("llegué al final de la lista sin ver las mascotas marcadas")
+                        else:
+                            same = 0
+                        continue
+                    batch, cols = [], set()
+                    for t in sel[:keep - kept]:
+                        cell = (t[1], round(t[3][0] / 50))
+                        if t[2] is not None and cell not in cols:
+                            cols.add(cell)
+                            batch.append(t)
+                    if not batch:
+                        f = yield from self._pause(0.6)  # anuncios encima: esperar
+                        stuck += 1
+                        if stuck > 6:
+                            raise SellAbort("los anuncios tapan las mascotas")
+                        continue
+                    for _, col, pt, _ in batch:
+                        if self._tap(f, *pt):
+                            f = yield from self._pause(0.15)
+                        else:
+                            f = yield
+                    # ¿Cuáles de las pulsadas ya no están marcadas? (dos lecturas iguales)
+                    for _ in range(6):
+                        self._park(f)
+                        f = yield from self._pause(0.4)
+                        a1 = selected_tiles(f)
+                        f = yield from self._pause(0.25)
+                        a2 = selected_tiles(f)
+                        if [(c, round(a[0] / 10)) for _, c, _, a in a1] == [(c, round(a[0] / 10)) for _, c, _, a in a2]:
+                            break
+                    else:
+                        raise SellAbort("la pantalla no se queda quieta para leer las mascotas")
+                    still = [(c, a[0]) for _, c, _, a in a2]
+                    gone = sum(1 for _, col, _, (ya, yb) in batch
+                               if not any(c == col and abs(y - ya) < 20 for c, y in still))
+                    if gone == 0:
+                        stuck += 1
+                        if stuck > 4:
+                            raise SellAbort("no se desmarcan las mascotas que se quedan")
+                    else:
+                        stuck = 0
+                    kept += gone
+                self._park(f)
+                f = yield from self._pause(0.3)
+                if not ui_sell_mode(f):
+                    raise SellAbort("se salió del modo vender")
+                if not ui_sell_ready(f):
+                    self.hint = "Auto vender: no hay nada más que vender"
+                elif test:
+                    self.hint = f"Prueba bien: se venderían todas menos las {keep} mejores que se pueden vender (no se ha vendido nada)"
+                    f = yield from self._pause(2.0)
+                else:
+                    self.hint = "Auto vender: vendiendo"
+                    f = yield from self._tap_once(f, lambda g: button_point(g, B_SELLN, "red") if ui_sell_ready(g) else None,
+                                                  "no pude pulsar SELL")
+                    # El juego pregunta "Sell N pets for $X?": se pulsa YES (solo si se ve la pregunta).
+                    f, ok = yield from self._steady(f, ui_confirm, 3.0, need=0.25)
+                    if ok:
+                        f = yield from self._tap_once(f, lambda g: button_point(g, B_YES, "green") if ui_confirm(g) else None,
+                                                      "no pude pulsar YES")
+                    f, ok = yield from self._steady(
+                        f, lambda g: ui_inventory(g) or (ui_sell_mode(g) and not ui_sell_ready(g)), 6.0, need=0.5)
+                    if not ok:
+                        self._sell_off = True  # algo nuevo en pantalla: no volver a probar sin que lo mires
+                        raise SellAbort("tras vender salió algo que no conozco")
+                    sold = True
+                    self.stats["sold"] = self.stats.get("sold", 0) + 1
+                    self.emit("toast", f"Mascotas vendidas (se quedan las {keep} mejores)")
         except SellAbort as e:
             failed = True
             self.warn = True
-            self.hint = f"Auto vender cancelado: {e}. Sigo tirando"
+            self.hint = f"{'Auto vender' if sell else 'Corazón'} cancelado: {e}. Sigo tirando"
             self.emit("toast", self.hint)
             self.emit("alert")
         # Dejarlo todo cerrado, pase lo que pase.
         try:
-            f = yield from self._pause(0.6)
+            f = yield from self._pause(0.5)
             if ui_sell_mode(f):
                 f = yield from self._do(f, top_gray, lambda g: not ui_sell_mode(g), "no se pudo cancelar")
             if ui_inventory(f):
@@ -1330,9 +1568,20 @@ class EggSpace:
             self.warn = True
             self.hint = f"Cierra el inventario a mano ({e})"
             self.emit("toast", self.hint)
+        if fav:
+            if fav_ok:
+                self._fav_pending = False
+            else:
+                self._fav_fails = getattr(self, "_fav_fails", 0) + 1
+                self._fav_wait = self.stats["throws"]
+                if self._fav_fails >= 3:
+                    self._fav_pending = False
+                    self.emit("toast", "No pude revisar el corazón de tu mejor mascota: pónselo a mano")
         if test:
             self.sell_test = False
             self.emit("stop")
+        elif not sell:
+            pass
         elif failed:
             # Se vuelve a intentar tras el siguiente tiro; con 3 fallos seguidos se apaga.
             self._sell_fails = getattr(self, "_sell_fails", 0) + 1

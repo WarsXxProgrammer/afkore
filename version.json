@@ -1,1 +1,1 @@
-{"version": "1.19", "notes": "Auto vender arreglado: Roblox movió el botón del inventario (la mochila) y ahora afkore lo busca en pantalla. Además va el doble de rápido (unos 12 s) sin dejar de comprobar cada paso."}
+{"version": "1.20", "notes": "Auto vender: se quedan las N mejores que se pueden vender (no cuentan las de corazón ni las de Robux), baja la lista si hace falta y pulsa YES en la pregunta final. Nuevo: MEJOR PET, al empezar le pone corazón a esa posición si no lo tiene."}
