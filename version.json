@@ -1,1 +1,1 @@
-{"version": "1.18", "notes": "Auto vender más lento y seguro: espera a que cada botón se vea de verdad (sin anuncios encima), pulsa con calma y espera a que haga efecto. Lee el orden del inventario y cierra lo que se quedara abierto."}
+{"version": "1.19", "notes": "Auto vender arreglado: Roblox movió el botón del inventario (la mochila) y ahora afkore lo busca en pantalla. Además va el doble de rápido (unos 12 s) sin dejar de comprobar cada paso."}
