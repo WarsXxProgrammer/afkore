@@ -117,15 +117,6 @@ def click(hold_ms=10):
     _send(_mouse(0x4))
 
 
-def wheel(notches):
-    """Rueda del ratón: positivo = hacia abajo."""
-    if not acquire():
-        return
-    for _ in range(abs(int(notches))):
-        user32.mouse_event(0x0800, 0, 0, -120 if notches > 0 else 120, 0)
-        time.sleep(0.04)
-
-
 def tap_key(scan, hold=0.03):
     if not acquire():
         return
@@ -201,7 +192,7 @@ def force_foreground(hwnd):
     me = k32.GetCurrentThreadId()
     other = user32.GetWindowThreadProcessId(fg, None) if fg else 0
     attached = bool(other) and other != me and user32.AttachThreadInput(me, other, True)
-    _send(_mouse(0x1, 1, 0), _mouse(0x1, -1, 0))  # entrada propia (un movimiento de verdad): Windows deja cambiar la ventana activa
+    _send(_mouse(0x1, 0, 0))  # entrada propia: Windows deja cambiar la ventana activa
     user32.BringWindowToTop(hwnd)
     user32.SetForegroundWindow(hwnd)
     if attached:

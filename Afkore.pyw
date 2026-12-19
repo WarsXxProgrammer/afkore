@@ -51,7 +51,7 @@ user32 = ctypes.windll.user32
 M, HDR = 10, 44
 RW, RH = 720, 540
 MINI = (12, 64, 46, 98)  # botón de afkore dentro del juego (arriba a la izquierda, bajo el menú de Roblox)
-SIDE_W, BOTTOM_H, TALL_PANEL_H = 300, 150, 260
+SIDE_W, BOTTOM_H, TALL_PANEL_H = 300, 150, 200
 PW = 420
 
 DEFAULTS = {"window": None, "window_small": None, "sound": True, "compact": False, "games": {}}
@@ -517,13 +517,6 @@ class App:
         if x is None:
             x, y = self._pos()
         W, H = L["W"], L["H"]
-        ed = getattr(self, "_editing", None)
-        if ed is not None:  # un número a medio escribir: se descarta
-            self._editing = None
-            try:
-                ed.destroy()
-            except tk.TclError:
-                pass
         c.delete("all")
         self.hover = {}
         self._place(W, H, x, y)
@@ -624,43 +617,19 @@ class App:
                 self._button(ox + ow - 128 + j * 66, zy - 6, 62, 24, label, lambda k=key: self._zones(k),
                              fg=TXT if has else TXT2, font=(FT, 8, "bold"), outline=OK if has else None,
                              right=lambda k=key: self._zones_reset(k))
-            # Auto vender
-            vy = zy + 30
-            c.create_text(ox, vy + 6, text="AUTO VENDER", fill=TXT3, font=(FT, 8, "bold"), anchor="w")
-            bx = ox + ow - 130
-            self._button(bx, vy - 6, 26, 24, G_MINUS, lambda: self._sell_every(-5), font=(FI, 8))
-            self.sell_t = self._num_field(bx + 30, vy - 6, 70, lambda: self.sel.cfg.get("sell_every", 0), 0, 500,
-                                          self._sell_every_set)
-            self._button(bx + 104, vy - 6, 26, 24, G_PLUS, lambda: self._sell_every(5), font=(FI, 8))
-            qy = vy + 30
-            c.create_text(ox, qy + 6, text="SE QUEDAN", fill=TXT3, font=(FT, 8, "bold"), anchor="w")
-            self._button(ox + 74, qy - 6, 58, 24, "Probar", self._sell_test, font=(FT, 8, "bold"))
-            self._button(bx, qy - 6, 26, 24, G_MINUS, lambda: self._sell_keep(-1), font=(FI, 8))
-            self.keep_t = self._num_field(bx + 30, qy - 6, 70, lambda: self.sel.cfg.get("sell_keep", 5), 0, 50,
-                                          self._sell_keep_set)
-            self._button(bx + 104, qy - 6, 26, 24, G_PLUS, lambda: self._sell_keep(1), font=(FI, 8))
-            py = qy + 30
-            c.create_text(ox, py + 6, text="MEJOR PET", fill=TXT3, font=(FT, 8, "bold"), anchor="w")
-            self._button(bx, py - 6, 26, 24, G_MINUS, lambda: self._best_pos(-1), font=(FI, 8))
-            self.best_t = self._num_field(bx + 30, py - 6, 70, lambda: self.sel.cfg.get("best_pos", 3), 0, 12,
-                                          self._best_pos_set)
-            self._button(bx + 104, py - 6, 26, 24, G_PLUS, lambda: self._best_pos(1), font=(FI, 8))
-            self._sell_every(0)
-            self._sell_keep(0)
-            self._best_pos(0)
         else:
             self.off_t = None
             c.create_text(ox, oy, text="Pulsa cada x2 morado en cuanto sale mientras entrenas.", fill=TXT3,
                           font=(FT, 9), anchor="nw", width=ow)
 
         if vertical:
-            ky = oy + (164 if g.cfg["mode"] == "egg" else 50)
+            ky = oy + (74 if g.cfg["mode"] == "egg" else 50)
             c.create_text(ox, ky + 6, text="ATAJOS", fill=TXT3, font=(FT, 8, "bold"), anchor="w")
-            for i, (k, t) in enumerate([("F6", "Iniciar/parar"), ("F8", "Cerrar afkore")]):
-                xx, yy = ox + i * (ow // 2), ky + 26
-                c.create_image(xx, yy - 11, image=rr(30, 22, 6, CARD, outline=LINE), anchor="nw")
-                c.create_text(xx + 15, yy, text=k, fill=TXT2, font=(FT, 8, "bold"))
-                c.create_text(xx + 38, yy, text=t, fill=TXT2, font=(FT, 9), anchor="w")
+            for i, (k, t) in enumerate([("F6", "Iniciar o parar"), ("F8", "Cerrar solo afkore")]):
+                yy = ky + 26 + i * 28
+                c.create_image(ox, yy - 11, image=rr(30, 22, 6, CARD, outline=LINE), anchor="nw")
+                c.create_text(ox + 15, yy, text=k, fill=TXT2, font=(FT, 8, "bold"))
+                c.create_text(ox + 42, yy, text=t, fill=TXT2, font=(FT, 9), anchor="w")
 
         # Estado y botón
         by = sy1 - 46
@@ -793,97 +762,6 @@ class App:
         if d:
             self.log("Ajuste: positivo = clic más tarde, negativo = antes")
             core.save_config(self.cfg)
-
-    def _num_field(self, x, y, w, get, lo, hi, setter):
-        """Número que se puede escribir: clic encima, escribe y Enter."""
-        c = self.c
-        bg = c.create_image(x, y, image=rr(w, 24, 6, CARD, outline=LINE), anchor="nw")
-        t = c.create_text(x + w // 2, y + 12, text="", fill=TXT, font=(FT, 9, "bold"))
-
-        def edit():
-            if getattr(self, "_editing", None):
-                return
-            e = tk.Entry(c, width=5, justify="center", bg=CARD_HI, fg=TXT, insertbackground=TXT, relief="flat",
-                         font=(FT, 10, "bold"), highlightthickness=1, highlightcolor=ACC, highlightbackground=ACC)
-            e.insert(0, str(get()))
-            win = c.create_window(x + w // 2, y + 12, window=e, width=w - 4, height=22)
-            self._editing = e
-            done = {"v": False}
-
-            def finish(save):
-                if done["v"]:
-                    return
-                done["v"] = True
-                try:
-                    txt = e.get().strip()
-                    c.delete(win)
-                    e.destroy()
-                except tk.TclError:  # la ventana se rehízo mientras escribías
-                    return
-                if self._editing is e:
-                    self._editing = None
-                if save:
-                    try:
-                        v = int(txt)
-                    except ValueError:
-                        self.log(f"Escribe un número del {lo} al {hi}", WARN)
-                        return
-                    setter(max(lo, min(hi, v)), True)
-
-            e.bind("<Return>", lambda ev: finish(True))
-            e.bind("<KP_Enter>", lambda ev: finish(True))
-            e.bind("<Escape>", lambda ev: finish(False))
-            e.bind("<FocusOut>", lambda ev: finish(True))
-            e.focus_force()
-            e.select_range(0, "end")
-
-        self._hoverable((bg, t), lambda: c.itemconfigure(bg, image=rr(w, 24, 6, CARD_HI, outline=ACC)),
-                        lambda: c.itemconfigure(bg, image=rr(w, 24, 6, CARD, outline=LINE)), edit)
-        return t
-
-    def _sell_every(self, d):
-        self._sell_every_set(max(0, min(500, int(self.sel.cfg.get("sell_every", 0)) + d)), bool(d))
-
-    def _sell_every_set(self, v, changed=True):
-        g = self.sel
-        g.cfg["sell_every"] = v
-        self.c.itemconfigure(self.sell_t, text=f"{v} tiros" if v else "No")
-        if changed:
-            g._sell_off = False
-            self.log(f"Auto vender cada {v} tiros" if v else "Auto vender apagado")
-            core.save_config(self.cfg)
-
-    def _sell_keep(self, d):
-        self._sell_keep_set(max(0, min(50, int(self.sel.cfg.get("sell_keep", 5)) + d)), bool(d))
-
-    def _sell_keep_set(self, v, changed=True):
-        g = self.sel
-        g.cfg["sell_keep"] = v
-        self.c.itemconfigure(self.keep_t, text=f"{v} mejores" if v else "ninguna")
-        if changed:
-            self.log(f"Al vender se quedan las {v} mejores que se pueden vender (sin contar las de corazón)")
-            core.save_config(self.cfg)
-
-    def _best_pos(self, d):
-        self._best_pos_set(max(0, min(12, int(self.sel.cfg.get("best_pos", 3)) + d)), bool(d))
-
-    def _best_pos_set(self, v, changed=True):
-        g = self.sel
-        g.cfg["best_pos"] = v
-        self.c.itemconfigure(self.best_t, text=f"posición {v}" if v else "No")
-        if changed:
-            self.log(f"Al empezar, la mascota {v} del inventario tendrá corazón" if v else "Sin corazón automático")
-            core.save_config(self.cfg)
-
-    def _sell_test(self):
-        """Hace toda la venta menos el último clic, y luego se para."""
-        g = self.sel
-        if g.cfg["mode"] != "egg" or self.wizard_on:
-            return
-        g.sell_test = True
-        self.log("Prueba de auto vender: no se venderá nada", ACC_HI)
-        if not self.runner.running:
-            self._toggle()
 
     def _sound(self):
         self.cfg["sound"] = not self.cfg["sound"]
@@ -1264,8 +1142,6 @@ class App:
                 self.log(data, WARN)
             elif kind == "alert" and self.cfg["sound"]:
                 user32.MessageBeep(0x30)
-            elif kind == "stop" and self.runner.running:
-                self._toggle()
 
         # Estado
         paused = run and self.runner.paused

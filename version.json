@@ -1,1 +1,1 @@
-{"version": "1.20", "notes": "Auto vender: se quedan las N mejores que se pueden vender (no cuentan las de corazón ni las de Robux), baja la lista si hace falta y pulsa YES en la pregunta final. Nuevo: MEJOR PET, al empezar le pone corazón a esa posición si no lo tiene."}
+{"version": "1.21", "notes": "Quitado auto vender: vuelve a ser como la 1.14, la última que iba bien."}
